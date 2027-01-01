@@ -550,6 +550,17 @@ describe("MCP tools", () => {
     expect(data.note).toContain("without a name");
   });
 
+  it("a room name that was given before the map was rebuilt does not lead to a room of the new map", async () => {
+    await callTool("name_room", { room_id: 5, name: "Hallway" }, mcpDeps(robot, clock));
+    robot.mapUid = 78;
+    clock.advance(25 * 60 * 60_000); // the saved list of rooms is read anew
+    const { text } = await callTool("list_rooms", {}, mcpDeps(robot, clock));
+    expect(text).not.toContain("Hallway");
+    expect(text).toContain("The map was rebuilt");
+    expect((await callTool("start_cleaning", { mode: "dry", rooms: ["Hallway"] }, mcpDeps(robot, clock))).isError).toBe(true);
+    expect(robot.log.filter((l) => l.startsWith("action "))).toEqual([]);
+  });
+
   it("start_cleaning does not download the map while a cut-off read blocks it", async () => {
     await putSetting(env.DB, "rooms_map_attempt", { atMs: NOW - 5 * 60_000, mapUid: "77" }, NOW);
     const res = await callTool("start_cleaning", { rooms: ["kitchen"] }, mcpDeps(robot, clock));

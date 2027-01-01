@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { after, before, test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { forServer, loginFile } from "../scripts/login-file.ts";
+import { privateDir, writePrivate } from "../scripts/private-files.ts";
 import { newPassword, originFor, passwordFile, type Running, settingsFrom, start, startLine } from "./server.ts";
 import { TOKEN, UdpRobot } from "./udp-robot.ts";
 
@@ -44,11 +45,12 @@ after(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-test("serves the page with its security headers, and not the files behind it", async () => {
+test("serves the page with its security headers, which let no other site show it, and not the files behind it", async () => {
   const page = await call("/");
   assert.equal(page.status, 200);
   assert.match(page.text, /<title>RoboVacuum Assistant/);
-  assert.match(String(page.headers["content-security-policy"]), /script-src 'self'/);
+  assert.match(String(page.headers["content-security-policy"]), /^default-src 'none'; script-src 'self';.* frame-ancestors 'none'$/);
+  assert.equal(page.headers["x-content-type-options"], "nosniff");
   assert.equal((await call("/panel.js")).headers["content-type"], "text/javascript; charset=utf-8");
   for (const p of ["/_headers", "/../wrangler.jsonc", "/..%2f..%2f.secrets%2fowner-password.txt", "/owner-password.txt"]) assert.equal((await call(p)).status, 404, p);
 });
@@ -78,6 +80,17 @@ test("answers only to its own names, and calls a visitor through the public addr
   assert.equal(originFor("LOCALHOST:8787", null), "http://localhost:8787");
   assert.equal(originFor("vacuum.example", null), null);
   assert.equal(originFor("a@localhost", null), null);
+});
+
+test("a visitor cannot send the headers by which the runtime is controlled", async () => {
+  const meta = (headers = {}) => call("/.well-known/oauth-protected-resource/mcp", { headers });
+  const { status, text } = await meta();
+  assert.equal(status, 200);
+  // Two of Miniflare's own. Others, such as MF-Original-URL, change nothing in the answer here.
+  for (const name of ["MF-Proxy-Shared-Secret", "MF-Route-Override"]) {
+    const r = await meta({ [name]: "x" });
+    assert.deepEqual([r.status, r.text], [status, text], name);
+  }
 });
 
 test("a large request gets an answer and does not end the program", async () => {
@@ -194,6 +207,49 @@ test("without TIMEZONE the last one given is used, and the first line says where
   await app.stop();
   app = await start({ ...settings, ...settingsFrom({ TIMEZONE: "Europe/Berlin", ROBOVACUUM_DATA: dataDir }), port: 0 }, (l) => lines.push(l));
   assert.equal(settingsFrom({ ROBOVACUUM_DATA: dataDir }).timezone, "Europe/Berlin");
+});
+
+test("is open only to this computer, unless HOST says otherwise", async () => {
+  const host = (env: object) => settingsFrom({ TIMEZONE: "Etc/UTC", ROBOVACUUM_DATA: dataDir, ...env }).host;
+  assert.equal(host({}), "127.0.0.1");
+  assert.equal(host({ HOST: "0.0.0.0" }), "0.0.0.0");
+  const opens = (address: string) => new Promise<boolean>((resolve) => {
+    const socket = connect({ port: Number(new URL(app.url).port), host: address, timeout: 5000 });
+    const end = (is: boolean) => (socket.destroy(), resolve(is));
+    socket.on("connect", () => end(true)).on("error", () => end(false)).on("timeout", () => end(false));
+  });
+  assert.equal(await opens("127.0.0.1"), true);
+  // Also this computer, but it answers only if the program listens on every address. A Mac normally does not have it: there this proves nothing.
+  assert.equal(await opens("127.0.0.2"), false);
+});
+
+test("no other user of the computer can read the files with secrets", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "robovacuum-assistant-"));
+  const file = path.join(dir, "secret.txt");
+  try {
+    writeFileSync(file, "old");
+    chmodSync(file, 0o644); // does nothing on Windows
+    chmodSync(dir, 0o755);
+    privateDir(dir);
+    writePrivate(file, "new");
+    assert.equal(readFileSync(file, "utf8"), "new");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(dir).mode & 0o777, 0o700);
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+      return;
+    }
+    // icacls writes letters outside ASCII in the code page of the console, so only the others are compared.
+    const ascii = (s: string) => s.toLowerCase().replace(/[^\x20-\x7e]/g, "");
+    for (const p of [dir, file]) {
+      const { stdout } = spawnSync("icacls", [p], { encoding: "utf8", windowsHide: true });
+      // One line for each user or group that may use it.
+      const who = stdout.split("\n").filter((l) => /:\(/.test(l));
+      assert.equal(who.length, 1, stdout);
+      assert.ok(ascii(who[0]!).includes(ascii(`${process.env.USERDOMAIN}\\${process.env.USERNAME}:`)), stdout);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("refuses settings that make no sense", () => {

@@ -551,6 +551,22 @@ describe("sign-in pages", () => {
     expect(await mixed.json()).toMatchObject({ error: "invalid_redirect_uri", error_description: "Only Claude or ChatGPT can register." });
   });
 
+  it("keeps nothing of a registration that is too long or names more than 5 addresses", async () => {
+    const attempt = async (more: Record<string, unknown>) => {
+      const res = await register(new Browser("198.18.9.1"), { redirect_uris: [CLAUDE_REDIRECT], client_name: "Claude", token_endpoint_auth_method: "none", ...more });
+      await res.body?.cancel();
+      return res.status;
+    };
+    const addresses = (n: number) => ({ redirect_uris: Array.from({ length: n }, (_, i) => `https://chatgpt.com/connector/oauth/${i}`) });
+    const kept = async () => (await env.OAUTH_KV.list({ prefix: "client:" })).keys.length;
+    const before = await kept();
+    expect(await attempt({ client_name: "x".repeat(8300) })).toBe(400);
+    expect(await attempt(addresses(6))).toBe(400);
+    expect(await kept()).toBe(before);
+    expect(await attempt(addresses(5))).toBe(201);
+    expect(await kept()).toBe(before + 1);
+  });
+
   it("advertises one issuer, and every authorization response to ChatGPT carries it (RFC 9207)", async () => {
     const as = (await (await SELF.fetch(`${BASE}/.well-known/oauth-authorization-server`)).json()) as Record<string, unknown>;
     const prm = (await (await SELF.fetch(`${BASE}/.well-known/oauth-protected-resource/mcp`)).json()) as Record<string, unknown>;

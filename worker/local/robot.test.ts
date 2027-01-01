@@ -75,6 +75,14 @@ test("a wrong key says so at once", async () => {
   assert.deepEqual(fake.seen, []);
 });
 
+test("an answer with a wrong checksum does not pass for one of the robot", async () => {
+  fake.signs = false;
+  await assert.rejects(robot.getProps(p("2.2")), SilentError);
+  assert.ok(seen("get 2.2").length > 0, "the question did not come");
+  fake.signs = true;
+  assert.equal((await robot.getProps(p("2.2")))[0]!.value, 9);
+});
+
 test("the robot is away: offline for a read, a setting and a command, and nothing is sent", async () => {
   fake.away = true;
   const t = Date.now();

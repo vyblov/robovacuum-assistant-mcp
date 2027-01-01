@@ -20,7 +20,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:page": "node --test test/panel-page.test.mjs",
-    "test:local": "npm run build && node --test local/robot.test.ts local/server.test.ts local/login.test.ts",
+    "test:local": "npm run build && node --test local/migrations.test.ts local/robot.test.ts local/server.test.ts local/login.test.ts",
     "types": "wrangler types --strict-vars=false",
     "models": "node scripts/build-models.ts",
     "db:migrate:local": "wrangler d1 migrations apply robovacuum-assistant-db --local",
