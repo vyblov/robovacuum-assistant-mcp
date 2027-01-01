@@ -1554,17 +1554,32 @@ describe("one start at a time", () => {
     expect(robot.mode).toBe(3);
   });
 
-  // A clean in the same mode changes nothing in what is saved: only the robot shows it.
-  for (const [mode, code] of [["mop_only", 2], ["dry", 1]] as const) {
-    it(`the cron does not put the mode back over a clean that began just before it, here ${mode} after dry`, async () => {
+  // A clean in the same mode changes nothing in the row of the old mode: only the robot shows it. As long as the robot has not set off,
+  // or when a stop came at once, the robot looks free: then only what is saved shows it.
+  for (const [what, mode, code, ending] of [
+    ["began, in another mode", "mop_only", 2, "runs"],
+    ["began, in the same mode", "dry", 1, "runs"],
+    ["was sent, in another mode", "mop_only", 2, "waits"],
+    ["was sent, in the same mode", "dry", 1, "waits"],
+    ["was sent and stopped, in another mode", "mop_only", 2, "stopped"],
+  ] as const) {
+    it(`the cron does not put the mode back over a clean that ${what}, just before it`, async () => {
       await start({ mode: "dry" });
       await ticksUntil(robot, clock, clock.t + 5 * MIN);
       robot.finish();
       clock.advance(5 * MIN);
       // The cron has read what there is to put back, and that the robot is free; then the owner's next clean starts.
-      const next = async () => expect((await start({ mode })).result).toBe("started");
+      robot.wakeAfterPolls = ending === "runs" ? 1 : NEVER;
+      const next = async () => {
+        expect((await start({ mode })).result).toBe(ending === "runs" ? "started" : "accepted");
+        if (ending === "stopped") await command();
+      };
       await runTick(dbWith("VALUES ('start_in_progress'", next), tickDeps(robot, clock));
       expect(robot.mode).toBe(code);
+      expect(await getSetting(env.DB, "pending_restore")).toMatchObject({ mode: 3, setMode: code });
+      robot.wake();
+      clock.advance(5 * MIN);
+      await tick();
       robot.finish();
       clock.advance(5 * MIN);
       await ticksUntil(robot, clock, clock.t + 60 * MIN);

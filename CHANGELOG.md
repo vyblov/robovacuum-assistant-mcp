@@ -15,7 +15,7 @@ What changed for somebody who runs the program. If an update needs a step by han
 - Requests that the sign-in of the connector refuses, for example with a wrong password or from an unknown app, no longer use up the 50 a day for everyone together. So they can no longer keep you from connecting a new app until the next day. Correct requests from a stranger still can.
 - If the program's database does not answer in the middle of a start, the program goes on looking at the robot and sends no second command. Before, it reported an error as if nothing had been sent, and the automation sent the start again at the next check.
 - Two changes at the same moment are both saved: two settings of the automation, for example one in the panel and one through Claude, or two names of rooms. Before, one of them could get lost, although the answer said that it was saved.
-- The program looks at the robot once more just before it puts the mode and the other settings back after a clean. Before, a new clean in the same mode that began at that very moment could get the old mode.
+- The program looks at the robot once more just before it puts the mode and the other settings back after a clean. Before, a new clean in the same mode that began at that very moment could get the old mode. The moment in which this can still happen is shorter now ([limits](docs/limits.md)).
 
 ## 0.1.0
 
