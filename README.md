@@ -47,6 +47,7 @@ The robot is simulated, and nothing is sent to Xiaomi. Cloudflare's tool `wrangl
 - Stops, pauses, resumes, docks and locates the robot. After stop, pause and dock it looks whether the robot obeyed, and says so if it did not. The dock can empty the dust bin, and wash or dry the mop.
 - Shows what is left of the mop, brushes, filter and dust bag (and of the detergent, if the model counts it; the X20 Max has no place for detergent), and resets a counter after a replacement.
 - **Dry clean instead of a missed wet clean.** Every 5 minutes the program looks at the robot. If a scheduled wet clean did not start (usually because the water tank is empty), it starts a dry clean of the whole home instead, once per scheduled clean, and later puts the cleaning mode back. For this it has to know your time zone and the times of your wet cleans. The switch in the panel turns it on and off at once. When you turn it on, it waits for the next scheduled clean: one whose time has already passed gets no dry clean.
+- **Messages to your phone**, if you [set an address for them](docs/alerts.md): when the Xiaomi login has expired, when the dry clean did not start either, or when the robot has not been reached for an hour. Off at first.
 
 ## What has been tried
 
@@ -69,7 +70,7 @@ In both places the robot has to be in the Mi Home app first.
 | For your phone, Claude and ChatGPT | the program gets its own https address | you need an https address, for example from Tailscale (not tried yet) |
 | Steps | [docs/cloudflare.md](docs/cloudflare.md) | [docs/home.md](docs/home.md) |
 
-After that: [what Claude and ChatGPT can call](docs/tools.md) · [sign in with GitHub or Google](docs/sign-in.md) · [update and removal](docs/update.md)
+After that: [what Claude and ChatGPT can call](docs/tools.md) · [messages to your phone](docs/alerts.md) · [sign in with GitHub or Google](docs/sign-in.md) · [update and removal](docs/update.md)
 
 If the panel sends you to the README, this is what to do. The commands run in the folder `worker`.
 
@@ -109,11 +110,13 @@ flowchart TB
   cloud["Xiaomi cloud"]
   robot["Robot and dock"]
   mihome["Mi Home app<br/>schedule, map"]
+  phone["Your phone<br/>through ntfy or another address"]
   ai -->|"MCP, OAuth"| mcp
   browser -->|"HTTPS, cookie"| panel
   mcp --> actions
   panel --> actions
   timer --> watchdog
+  timer -->|"alerts.ts, if you set it up:<br/>what needs you"| phone
   actions -->|"start"| watchdog
   actions -->|"other commands"| vacuum
   watchdog --> vacuum

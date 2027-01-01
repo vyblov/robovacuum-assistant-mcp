@@ -19,6 +19,7 @@ What changed for somebody who runs the program. If an update needs a step by han
 - The program looks at the robot once more just before it puts the mode and the other settings back after a clean. Before, a new clean in the same mode that began at that very moment could get the old mode. The moment in which this can still happen is shorter now ([limits](docs/limits.md)).
 - When a check of the automation does not work, the log says why, once per problem. Before, only the history in the panel had it. At home the log is the window of the program or `docker logs robovacuum-assistant`.
 - The running version stands at the bottom of the panel, and `vacuum_status` names it.
+- New, and off until you set it up: [messages to your phone](docs/alerts.md) through ntfy or another address of yours, when something needs you. For example, the Xiaomi login has expired, neither the scheduled clean nor the dry one started, or the robot has not been reached for an hour.
 
 ## 0.1.0
 

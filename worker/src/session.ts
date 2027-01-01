@@ -341,7 +341,7 @@ export class CloudClient implements MiotClient {
       };
       await putSetting(db, "renew", next, now);
       if (relogin && !state.reloginRequired) {
-        await addEvent(db, now, "relogin_required", "Xiaomi no longer accepts the saved login. A new QR login is needed (scripts/xiaomi-login.ts).");
+        await addEvent(db, now, "relogin_required", "Xiaomi no longer accepts the saved login. A new QR login is needed (scripts/xiaomi-login.ts).", { alert: "login" });
       }
       throw e;
     }

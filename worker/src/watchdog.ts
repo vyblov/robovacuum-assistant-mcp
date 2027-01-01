@@ -331,7 +331,8 @@ async function noteSchedule(db: D1Database, now: number, s: RobotState, cfg: Aut
     confirmed
       ? "The schedule in the robot itself changed right after the automation settings were updated, so the time in them counts as confirmed. Check whether it matches the new schedule."
       : "The schedule in the robot itself changed. Check whether the time of the wet clean in the automation settings still matches it. Until you confirm it (set_auto_dry), no dry clean will start instead of a scheduled clean.",
-    { raw: s.scheduleRaw, previous: prev },
+    // Without a time there is no dry clean that this could hold back.
+    { raw: s.scheduleRaw, previous: prev, alert: !confirmed && cfg.enabled && cfg.times.length ? "schedule" : undefined },
   );
 }
 
@@ -342,6 +343,8 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   const p = await getSetting(db, "pending_start");
   if (!p) return false;
   const now = deps.now();
+  /** The owner got an answer about a start of their own, and none about one of the automation. */
+  const [never, recalled] = p.slotMs === undefined ? [] : (["dry", "moving"] as const);
   if (isIn(s.status, FLOOR)) {
     await deleteSetting(db, "pending_start");
     const what = p.ran ? `The start that looked stopped (${p.label}) went on after all, or this is another clean` : `The robot did start after all (${p.label})`;
@@ -384,12 +387,13 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
         : p.reacted
           ? `The dock had begun to work for this start (${p.label}), but the robot did not set off: somebody may have stopped it, or it refused the clean. It was not started again. Now: ${nowText(s)}.`
           : `The robot was asleep and, it seems, did not start (${p.label}). It was not started again. Now: ${statusText(s.status)}.`,
+      { alert: odd ? undefined : never },
     );
     return false;
   }
   if (giveUp) {
     await deleteSetting(db, "pending_start");
-    await addEvent(db, now, "start_failed", `In the end the robot did not start (${p.label}). Now: ${statusText(s.status)}.`);
+    await addEvent(db, now, "start_failed", `In the end the robot did not start (${p.label}). Now: ${statusText(s.status)}.`, { alert: never });
     return false;
   }
   // Re-send from the dock, or when a start left it paused without ever moving (on the way home it was moving).
@@ -401,12 +405,12 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
     return false;
   }
   const res = await startAndRemember(db, client, async () => p, { ...timing(deps), allowPaused: pausedNeverMoved }, { ...p, attempts: p.attempts + 1 });
-  if (res.outcome === "cancelled") await addEvent(db, deps.now(), "start_cancelled", `The command was being repeated (${p.label}). ${res.detail}`, { steps: res.steps });
+  if (res.outcome === "cancelled") await addEvent(db, deps.now(), "start_cancelled", `The command was being repeated (${p.label}). ${res.detail}`, { steps: res.steps, alert: res.sent ? recalled : undefined });
   else if (res.outcome === "started") await addEvent(db, deps.now(), "start_confirmed", `The command was repeated (${p.label}), and the robot started.`, { steps: res.steps });
   else if (stoppedByHand(res)) await addEvent(db, deps.now(), "start_stopped", `The command was repeated (${p.label}). ${res.detail}`, { steps: res.steps });
   else if (!res.sent && (res.status === null || isUnfamiliar(res.status))) return true; // still under watch (afterStart), the next tick goes on
   else if (res.outcome === "failed" || res.outcome === "busy") {
-    await addEvent(db, deps.now(), "start_failed", `The repeated command did not go through (${p.label}): ${res.detail}`, { steps: res.steps });
+    await addEvent(db, deps.now(), "start_failed", `The repeated command did not go through (${p.label}): ${res.detail}`, { steps: res.steps, alert: never });
   }
   return true;
 }
@@ -554,7 +558,7 @@ async function takeOverStuckStart(db: D1Database, slot: Slot, existing: SlotRow,
   const tries = existing.tries + 1;
   const over = tries >= SLOT_MAX_TRIES;
   const moved = await moveSlot(db, { ...existing, tries }, "starting", over ? "dry_error" : "retry", over ? "the attempts to start were cut off" : "the last attempt to start was cut off", now);
-  if (moved && over) await addEvent(db, now, "auto_dry_failed", `The dry clean instead of the clean at ${slot.time} could not be started in the end: the attempts were cut off.`);
+  if (moved && over) await addEvent(db, now, "auto_dry_failed", `The dry clean instead of the clean at ${slot.time} could not be started in the end: the attempts were cut off.`, { alert: "dry" });
   return getSlot(db, slot.key);
 }
 
@@ -577,7 +581,9 @@ async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg
   if (decision === "wait") return false;
   if (decision === "start") return startInstead(db, client, facts, signs, existing, deps);
   const { outcome, detail, kind, message, data } = closingOf(decision, facts);
-  if (await decide(db, slot, existing, outcome, detail, facts.now)) await addEvent(db, facts.now, kind, message, data);
+  /** An earlier try did not go out, and now the robot cannot go any more. */
+  const gaveUp = facts.triedBefore && (decision === "not_on_dock" || decision === "quiet_hours");
+  if (await decide(db, slot, existing, outcome, detail, facts.now)) await addEvent(db, facts.now, kind, message, gaveUp ? { ...data, alert: "dry" } : data);
   return false;
 }
 
@@ -600,7 +606,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
       deps.now(),
       "auto_dry_failed",
       `The scheduled clean at ${slot.time} did not start, and the dry clean could not be started: ${reason}.${later ? " The program will try again in 5 minutes." : more ? " The program will not try again: the automation was turned off." : ""}`,
-      steps ? { steps } : undefined,
+      { steps, alert: more ? undefined : "dry" },
     );
   };
   let res: StartResult;
@@ -612,7 +618,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   }
   if (res.outcome === "cancelled") {
     await updateSlot(db, slot.key, "dry_cancelled", res.detail, deps.now());
-    await addEvent(db, deps.now(), "auto_dry", `The scheduled clean at ${slot.time} did not start (${missedText(facts)}). The program was starting a dry clean instead. ${res.detail}`, { steps: res.steps });
+    await addEvent(db, deps.now(), "auto_dry", `The scheduled clean at ${slot.time} did not start (${missedText(facts)}). The program was starting a dry clean instead. ${res.detail}`, { steps: res.steps, alert: res.sent ? "moving" : undefined });
     return true;
   }
   if (!res.sent && (res.outcome === "failed" || res.outcome === "busy")) {
@@ -633,11 +639,13 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
     faults: s.faults,
     status_before: s.status,
     steps: res.steps,
+    alert: outcome === "dry_failed" ? "dry" : undefined,
   });
   return true;
 }
 
-export type TickReport = { ok: boolean; status: number | null; acted: boolean; error?: string };
+/** `broken`: the robot answered, and the error came after that. */
+export type TickReport = { ok: boolean; status: number | null; acted: boolean; error?: string; broken?: true };
 
 export async function runTick(db: D1Database, deps: TickDeps): Promise<TickReport> {
   const now = deps.now();
@@ -697,7 +705,7 @@ export async function runTick(db: D1Database, deps: TickDeps): Promise<TickRepor
     const message = `Error during the check: ${(e as Error).message}`;
     const last = await lastEventOfKind(db, "tick_error");
     if (last?.message !== message || deps.now() - last.at_ms >= ERROR_EVENT_REPEAT_MS) await addEvent(db, deps.now(), "tick_error", message);
-    return { ok: false, status: state.status, acted: false, error: (e as Error).message };
+    return { ok: false, status: state.status, acted: false, error: (e as Error).message, broken: true };
   }
   return { ok: true, status: state.status, acted: false };
 }

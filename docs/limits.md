@@ -10,6 +10,7 @@
 - "Stop" is noted in the database before it is sent. A database that fails does not hold it up, but one that does not answer at all does: then use the button on the robot.
 - After a login with another robot, the program drops the state and the room names it saved about the old one; the history stays for up to 90 days. Confirm the times of your wet cleans again (in the panel: check them and press Save; or with `set_auto_dry`); until then there is no automatic dry clean.
 - After the sign-in, a new connection goes back only to the addresses that Anthropic and OpenAI name for it today, and to the same page on claude.com. If one of them changes its address, new connections are refused until the program is updated; apps already connected go on working. Claude Code uses an address on your own computer and is refused.
+- The [messages to your phone](alerts.md) come from the program itself. If the computer at home or Cloudflare does not work, nothing is sent, so silence does not mean that all is well.
 - Room ids change when the map is rebuilt. Names given with `name_room` must then be given again.
 - The fault table is not complete: nobody has published one for the X20 Max. Unknown codes are shown as numbers and logged.
 
@@ -22,6 +23,7 @@ Nothing at all was tried on the 37 untested models. On the X20 Max, these work t
 - The direct way, which the login chooses for an X20 Max at home. After such a login the program, with Node.js, read the state, the rooms and the map of a real X20 Max. Set to work without the cloud (`--direct-only`), the program started a dry clean of one room on a real X20 Max, paused it, went on with it, stopped it, sent the robot to the dock and then put the mode back. With Podman it has only read the robot. The sound was tried with a small test script that uses the same protocol. Not tried directly: a clean while the map comes from the cloud, all other commands, every other model, and a robot that is cut off from the internet.
 - The message that the robot cleans in another mode than asked: tried only with the simulated robot.
 - What Claude and ChatGPT show when the 50 new sign-ins of a day are used up ([security notes](../SECURITY.md#security-notes)) is not known. Connecting them was not tried again after the change of 1 January 2027 that counts only correct requests and takes only the exact address of Claude.
+- The messages to your phone: tried only at home on Windows with Node.js, with a small web server on the same computer in the place of ntfy and with the simulated robot. Not tried: ntfy.sh or its app, a real phone, Cloudflare, and the setting in Docker.
 - `water` and `passes`, especially for rooms with their own settings in Mi Home.
 - `carpets: avoid`: untested on a real carpet. It is not known whether the robot really goes around it, which of the two properties it obeys, and whether that works in vacuum-only mode.
 - A mop wash started by hand shortly after the time of a scheduled clean: the program may take it for that clean.

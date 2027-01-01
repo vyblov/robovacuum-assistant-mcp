@@ -260,7 +260,7 @@ export function missedText({ robot: s, cfg }: SlotFacts): string {
 }
 
 /** What the slot's row and the history say about a slot that is closed without a dry clean. */
-export type Closing = { outcome: SlotOutcome; detail: string | null; kind: string; message: string; data?: unknown };
+export type Closing = { outcome: SlotOutcome; detail: string | null; kind: string; message: string; data?: Record<string, unknown> };
 
 export function closingOf(why: CloseReason, f: SlotFacts): Closing {
   const { robot: s, slot } = f;
