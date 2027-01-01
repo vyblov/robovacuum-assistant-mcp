@@ -421,14 +421,18 @@ async function errorAtDock(db: D1Database, s: RobotState, waterCodes: number[], 
   return !!before && isIn(before.status, AT_DOCK);
 }
 
-/** `r`: the row as this tick read it; it is read again once the claim holds. */
+/** Is the clean that changed the settings over, so that they may go back? A robot stuck in error on the floor may still go on after the owner frees it. */
+async function mayPutBack(db: D1Database, s: RobotState, cfg: AutoDryConfig, r: PendingRestore): Promise<boolean> {
+  if (isIn(s.status, ACTIVE) || s.status === null || isUnfamiliar(s.status)) return false;
+  return s.status !== 15 || errorAtDock(db, s, cfg.waterCodes, r.sinceMs);
+}
+
+/** `r`: the row as this tick read it; it is read again once the claim holds, and so is the robot. */
 async function handlePendingRestore(db: D1Database, client: MiotClient, s: RobotState, cfg: AutoDryConfig, deps: TickDeps, r: PendingRestore | undefined): Promise<void> {
   if (!r) return;
   const now = deps.now();
   if (now - r.sinceMs < 3 * 60_000) return;
-  if (isIn(s.status, ACTIVE) || s.status === null || isUnfamiliar(s.status)) return;
-  // Stuck in error on the floor: the job may still go on after the owner frees the robot.
-  if (s.status === 15 && !(await errorAtDock(db, s, cfg.waterCodes, r.sinceMs))) return;
+  if (!(await mayPutBack(db, s, cfg, r))) return;
   const cleaned = await sawStatusSince(db, r.sinceMs, CLEANING);
   if (!cleaned && now - r.sinceMs < 15 * 60_000) return;
   // The same claim as for a start: one that begins now would read a setting just before it is put back.
@@ -436,8 +440,11 @@ async function handlePendingRestore(db: D1Database, client: MiotClient, s: Robot
   if (!(await claimStart(db, { id, untilMs: now + START_IN_PROGRESS_EXTRA_MS, restore: true }, now))) return;
   try {
     const saved = await getSettings(db, "pending_restore", "pending_start");
-    // Else a start came meanwhile.
-    if (!saved.pending_start && saved.pending_restore?.sinceMs === r.sinceMs) await putBack(db, client, s, r, id, deps);
+    if (saved.pending_start || saved.pending_restore?.sinceMs !== r.sinceMs) return; // a start came meanwhile
+    // One in the same mode changes nothing in the row, and one from Mi Home or the button never does. A look that fails is no
+    // error of the check: the row stays for the next one.
+    const fresh = await readState(client).catch(() => null);
+    if (fresh && (await mayPutBack(db, fresh, cfg, r))) await putBack(db, client, fresh, r, id, deps);
   } finally {
     await releaseStart(db, id);
   }

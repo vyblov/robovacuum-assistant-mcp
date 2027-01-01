@@ -2,6 +2,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Command, runCommand, saveAutoDry, startCleaning } from "../src/actions.ts";
+import { SLEEPING } from "../src/models.ts";
 import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
 import { claimStart, forgetRobot, getSetting, putSetting, releaseStart, startWaits, whyCancelled } from "../src/store.ts";
 import { startClean } from "../src/start.ts";
@@ -1553,18 +1554,75 @@ describe("one start at a time", () => {
     expect(robot.mode).toBe(3);
   });
 
-  it("the cron does not put the mode back over a clean in another mode that began just before it", async () => {
-    await start({ mode: "dry" });
-    await ticksUntil(robot, clock, clock.t + 5 * MIN);
+  // A clean in the same mode changes nothing in what is saved: only the robot shows it.
+  for (const [mode, code] of [["mop_only", 2], ["dry", 1]] as const) {
+    it(`the cron does not put the mode back over a clean that began just before it, here ${mode} after dry`, async () => {
+      await start({ mode: "dry" });
+      await ticksUntil(robot, clock, clock.t + 5 * MIN);
+      robot.finish();
+      clock.advance(5 * MIN);
+      // The cron has read what there is to put back, and that the robot is free; then the owner's next clean starts.
+      const next = async () => expect((await start({ mode })).result).toBe("started");
+      await runTick(dbWith("VALUES ('start_in_progress'", next), tickDeps(robot, clock));
+      expect(robot.mode).toBe(code);
+      robot.finish();
+      clock.advance(5 * MIN);
+      await ticksUntil(robot, clock, clock.t + 60 * MIN);
+      expect(robot.mode).toBe(3);
+    });
+  }
+
+  /** A mode to put back, and a robot that shows something else at the second look of the check, just before that. */
+  async function atSecondLook(change: () => void) {
+    await putSetting(env.DB, "pending_restore", { mode: 3, setMode: 1, suction: null, setSuction: null, sinceMs: clock.t - 20 * MIN, failures: 0 }, clock.t);
+    robot.mode = 1;
+    const getProps = robot.getProps.bind(robot);
+    let looks = 0;
+    robot.getProps = async (props) => {
+      if (++looks === 2) change();
+      return getProps(props);
+    };
+  }
+
+  for (const [what, before, change] of [
+    ["the robot cleans", 9, () => (robot.status = 4)],
+    ["a status that the program does not know", 9, () => (robot.status = 77)],
+    ["the robot sleeps", 9, () => (robot.status = SLEEPING)],
+    ["the status does not read", 9, () => robot.failProps.add("2.2")],
+    ["an error in the room where the robot stood idle", 1, () => Object.assign(robot, { status: 15, faults: [31] })],
+  ] as const) {
+    it(`nothing is put back when the second look shows: ${what}`, async () => {
+      robot.status = before;
+      await atSecondLook(change);
+      expect((await tick()).ok).toBe(true);
+      expect(robot.log).toEqual([]);
+      Object.assign(robot, { status: 9, faults: [] });
+      robot.failProps.clear();
+      clock.advance(5 * MIN);
+      await tick();
+      expect(robot.log).toEqual(["set 2.4=3"]);
+    });
+  }
+
+  it("a mode that the owner chose just before the second look stays", async () => {
+    await atSecondLook(() => (robot.mode = 2));
+    await tick();
+    expect(robot.log).toEqual([]);
+    expect(await kinds()).toContain("mode_restore_skipped");
+  });
+
+  it("a second look that fails is no error of the check: the dry clean that is due still starts, and the mode goes back later", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10 + 5 * MIN);
+    await atSecondLook(() => robot.throwOnce.add("getProps"));
+    expect(await tick()).toMatchObject({ ok: true, acted: true });
+    expect(await slot()).toBe("dry_started");
+    expect(await kinds()).not.toContain("tick_error");
+    clock.advance(5 * MIN);
+    await tick();
     robot.finish();
     clock.advance(5 * MIN);
-    // The cron has read what there is to put back, and that the robot is free; then the owner's next clean starts.
-    const next = async () => expect((await start({ mode: "mop_only" })).result).toBe("started");
-    await runTick(dbWith("VALUES ('start_in_progress'", next), tickDeps(robot, clock));
-    expect(robot.mode).toBe(2);
-    robot.finish();
-    clock.advance(5 * MIN);
-    await ticksUntil(robot, clock, clock.t + 60 * MIN);
+    await tick();
     expect(robot.mode).toBe(3);
   });
 
