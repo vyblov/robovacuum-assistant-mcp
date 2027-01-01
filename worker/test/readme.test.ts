@@ -161,11 +161,22 @@ describe("the setup in the README and in docs/", () => {
     for (const n of pointed) expect(steps.find((s) => s.startsWith(`${n}. `))).toContain(about[n]);
   });
 
-  it("says in the README what the panel sends people there for", () => {
+  it("has a row in the README for each message of the panel that sends people there, with what to run or set", () => {
     const sent = panelRaw.split("\n").filter((l) => l.includes("as the README says"));
     expect(sent.length).toBeGreaterThan(5);
-    const answers: [RegExp, string][] = [[/npm run password/, "`npm run password`"], [/TIMEZONE/, "`TIMEZONE`"], [/Sign in/, "`npm run login`"]];
-    for (const l of sent) expect(readme, l).toContain(answers.find(([about]) => about.test(l))?.[1] ?? "an answer to this");
+    const rows = readme.split("\n| The panel says |")[1]!.split("\n\n")[0]!.split("\n").filter((l) => l.startsWith("| "));
+    const answers: [RegExp, string, string[]][] = [
+      [/login is not set up yet|login has expired/, "The Xiaomi login is not set up yet, or has expired", ["npm run login -- --upload", "npm run login"]],
+      [/does not answer to the saved key/, "The robot does not answer to the saved key", ["npm run login"]],
+      [/time zone of the home is not set|there is no time zone called/, "The time zone is not set, or does not exist", ["TIMEZONE", "npm run deploy"]],
+      [/There is no password yet/, "There is no password yet", ["npm run password"]],
+    ];
+    for (const l of sent) expect(answers.filter(([about]) => about.test(l)), l).toHaveLength(1);
+    for (const [about, says, needed] of answers) {
+      expect(sent.some((l) => about.test(l)), says).toBe(true);
+      for (const n of needed) expect(rows.find((r) => r.startsWith(`| ${says} |`)) ?? "no such row", says).toContain(`\`${n}\``);
+    }
+    expect(rows).toHaveLength(answers.length);
   });
 
   it("has one version: in package.json, in the program and in the changelog", () => {
@@ -182,7 +193,10 @@ describe("the setup in the README and in docs/", () => {
   });
 
   it("counts the untested models as the table does, and names those whose statuses say less", () => {
-    const table = page("models").split("<!-- models:start")[1]!.split("<!-- models:end -->")[0]!;
+    // `npm run models` writes the table between these two lines.
+    const [, start, end] = /const \[START, END\] = \["([^"]+)", "([^"]+)"\]/.exec(buildModelsRaw)!;
+    for (const marker of [start, end]) expect(page("models")).toContain(`\n${marker}\n`);
+    const table = page("models").split(start!)[1]!.split(end!)[0]!;
     const rows = table.split("\n").filter((l) => l.startsWith("| `")).length;
     expect(Object.keys(MODELS)).toHaveLength(rows + 1);
     expect(readme).toContain(`${rows} related Xiaomi models`);
