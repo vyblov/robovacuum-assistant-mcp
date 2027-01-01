@@ -1,7 +1,7 @@
 // Xiaomi (Mi Home) cloud client: request signing, RC4 encryption, session renewal and QR login.
 //
 // Self-contained on purpose (no relative imports): the local login script runs this same file
-// with `node --experimental-strip-types`, and the Worker bundles it.
+// with Node.js, and the Worker bundles it.
 //
 // Protocol, as implemented by the maintained open-source clients (token extractor,
 // hass-xiaomi-miot, XiaomiGateway3, ha-xiaomi-vacuum):

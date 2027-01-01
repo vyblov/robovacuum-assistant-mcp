@@ -29,4 +29,4 @@ RUN mkdir -m 700 /data && chown node:node /data
 VOLUME /data
 USER node
 EXPOSE 8787
-CMD ["node", "--experimental-strip-types", "local/server.ts"]
+CMD ["node", "local/server.ts"]
