@@ -142,7 +142,7 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
   let busy = false;
   /** That command is a start: it is checked for half a minute, and the owner must be able to stop it meanwhile. */
   let starting = false;
-  /** Stop or another command to halt was accepted during that check. */
+  /** Stop or another command to halt was pressed during that check, and the server did not refuse it. Its answer may come last. */
   let halted = false;
   /** Commands that never wait for another one; `going`: those of them that are on their way. */
   const URGENT = ["stop", "pause", "dock", "stop_wash"];
@@ -651,6 +651,8 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
     const looks = c !== "stop_wash";
     toast(t(`«${COMMAND[c][0]}»: надсилаю${looks ? " і дивлюся, чи робот послухається" : ""}…`, `${COMMAND[c][1]}: sending${looks ? ", then looking whether the robot obeys" : ""}…`), 60_000);
     const mine = toasts;
+    const before = halted; // one that was accepted counts, whatever becomes of this one
+    halted = starting;
     draw();
     const got = await api("/api/command", { command: c });
     // A newer command took over the look, and this page already tells about that one.
@@ -660,7 +662,7 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
     if (got.code === "network") noAnswer();
     else done(got);
     stale = got.ok || ["network", "unconfirmed", "not_obeyed"].includes(got.code);
-    if (starting && got.ok) halted = true;
+    if (!got.ok && got.obeyed === undefined && !before) halted = false;
     draw();
     await refresh(true);
   }
@@ -669,11 +671,12 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
   async function send(path, body, done) {
     if (busy) return;
     busy = true;
+    const mine = toasts;
     draw();
     const got = await api(path, body);
     if (!signedIn) return;
     if (got.code === "network") noAnswer();
-    else done(got);
+    else if (!got.newer || mine === toasts) done(got);
     // The next command, and hiding Stop after a start, wait for the state after this one.
     await refresh(true);
     busy = starting = halted = false;
@@ -705,7 +708,7 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
         scrollTo({ top: 0 });
       } else if (got.stoppedByHand) toast(t("Робот рушив, але вже не прибирає: схоже, його зупинили кнопкою на роботі або в Mi Home. Повторно запуск не надсилається.", "The robot set off, but it is no longer cleaning: it looks like somebody stopped it at the robot or in Mi Home. The start is not sent again.") + lost, 15_000);
       else if (got.code === "accepted") toast(t("Команду прийнято, але робот ще не рушив. Програма сама перевірить ще раз за кілька хвилин.", "The command was accepted, but the robot has not moved yet. The program will check again in a few minutes.") + lost, 15_000);
-      else if (got.code === "cancelled") toast(t("Запуск скасовано.", "The start was cancelled."));
+      else if (got.code === "cancelled") halted || toast(t("Запуск скасовано.", "The start was cancelled.")); // the answer to Stop says more
       else {
         toast(refused(t("Прибирання не запущено.", "The clean did not start."), got), 15_000);
         if (got.code === "error") loadRooms();
@@ -714,20 +717,20 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
   }
 
   /** What came of stop, pause or "to the dock", once the program has looked at the robot. */
-  function tellHalt(c, { obeyed, status, starting: before, late, newer }) {
+  function tellHalt(c, { obeyed, status, starting: before, again, late, newer }) {
     const say = (ms, uk, en) => toast(t(`«${COMMAND[c][0]}»: ${uk}`, `${COMMAND[c][1]}: ${en}`), ms);
     if (newer) return say(5000, "після цього надійшла інша команда.", "another command came after it.");
     if (obeyed) {
       const [uk, en] = {
         stop: ["робот більше не прибирає.", "the robot is not cleaning any more."],
-        pause: ["робот стоїть.", "the robot stands still."],
+        pause: again ? ["програма надіслала після неї «Стоп», і робот стоїть.", "the program sent Stop after it, and the robot stands still."] : ["робот стоїть.", "the robot stands still."],
         dock: ["робот їде на базу або вже на ній.", "the robot is on its way to the dock or there already."],
       }[c];
       if (!before) return say(5000, uk, en);
       return say(15_000, `${uk} Але перед цим прибирання вже запускали: якщо робот усе ж поїде, натисніть «Стоп» ще раз.`, `${en} But a start was on its way before it: if the robot still sets off, press Stop again.`);
     }
-    if (late) say(15_000, "робот не послухався, тож програма щойно надіслала команду ще раз. Гляньте, що він робить.", "the robot did not obey, so the program has just sent the command once more. Look at what it is doing.");
-    else if (obeyed === false && c === "dock" && ![3, 4, 8, 10, 16, 17, 19, 20].includes(status)) say(15_000, "команду надіслано, але робот не поїхав на базу.", "the command was sent, but the robot has not set off to the dock.");
+    if (late) say(15_000, `робот не послухався, тож програма щойно надіслала ${c === "pause" ? "«Стоп»" : "команду ще раз"}. Гляньте, що він робить.`, `the robot did not obey, so the program has just sent ${c === "pause" ? "Stop" : "the command once more"}. Look at what it is doing.`);
+    else if (obeyed === false && c === "dock" && ![3, 4, 8, 10, 16, 17, 19, 20].includes(status)) say(15_000, `команду надіслано, але робот не поїхав на базу.${[1, 15, 128].includes(status) ? " Можливо, він уже на ній." : ""}`, `the command was sent, but the robot has not set off to the dock.${[1, 15, 128].includes(status) ? " It may be on the dock already." : ""}`);
     else if (obeyed === false) say(15_000, "команду надіслано, але робот їде далі. Спробуйте ще раз або натисніть кнопку на самому роботі.", "the command was sent, but the robot goes on. Press it again, or press the button on the robot.");
     else if ([7, 12, 14].includes(status)) say(15_000, "команду надіслано, але база ще працює. Якщо робот поїде, натисніть «Стоп» ще раз.", "the command was sent, but the dock is still working. If the robot sets off, press Stop again.");
     else say(15_000, "команду надіслано, але не видно, чи робот послухався. Гляньте на нього.", "the command was sent, but the program could not see whether the robot obeyed. Look at the robot.");
@@ -736,7 +739,7 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
 
   function command(c) {
     (URGENT.includes(c) ? (done) => sendUrgent(c, done) : (done) => send("/api/command", { command: c }, done))((got) =>
-      got.obeyed !== undefined ? tellHalt(c, got) : toast(got.ok ? t(`«${COMMAND[c][0]}»: команду прийнято.`, `${COMMAND[c][1]}: the command was accepted.`) : refused(got.code === "unconfirmed" ? t("Команду надіслано, але робот її не підтвердив. Гляньте, що він робить.", "The command was sent, but the robot did not confirm it. Look at what it is doing.") : t("Команда не пройшла.", "The command did not go through."), got), got.ok ? 5000 : 12_000),
+      got.newer || got.obeyed !== undefined ? tellHalt(c, got) : toast(got.ok ? t(`«${COMMAND[c][0]}»: команду прийнято.`, `${COMMAND[c][1]}: the command was accepted.`) : refused(got.code === "unconfirmed" ? t("Команду надіслано, але робот її не підтвердив. Гляньте, що він робить.", "The command was sent, but the robot did not confirm it. Look at what it is doing.") : t("Команда не пройшла.", "The command did not go through."), got), got.ok ? 5000 : 12_000),
     );
   }
 

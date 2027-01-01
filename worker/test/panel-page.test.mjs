@@ -1131,8 +1131,45 @@ test("Stop pressed during the check of a start goes out at once", async () => {
   assert.equal(p.$("start").disabled, true, "the start is still being checked");
   clean.give({ ok: false, code: "cancelled" });
   await p.settle();
-  assert.equal(p.toast(), "The start was cancelled.");
+  assert.equal(p.toast(), "Stop: the command was accepted.", "what Stop did counts, not that the start is over");
   assert.equal(p.$("start").disabled, false);
+});
+
+test("a start that Stop cancelled does not hide that the program still looks at the robot, nor what it saw", async () => {
+  for (const before of [true, false]) {
+    const clean = held();
+    const stop = held();
+    const p = await open({ state: { ...newState(), robot: robot(1, { start: true, stop: true }) }, on: { "/api/clean": () => clean.promise, "/api/command": () => stop.promise } });
+    await p.press("start");
+    await p.command("stop", "halt");
+    assert.equal(p.text("sum"), "Cancelling the start…", "said at once: the answer to Stop comes last");
+    assert.doesNotMatch(p.text("sub"), /waiting for the robot to move/);
+    const cancelled = async () => {
+      clean.give({ ok: false, code: "cancelled" });
+      await p.settle();
+    };
+    if (before) {
+      await cancelled();
+      await p.pass(10_000);
+      assert.equal(p.toast(), "Stop: sending, then looking whether the robot obeys…");
+    }
+    stop.give({ ok: false, code: "not_obeyed", obeyed: false, status: 4 });
+    await p.settle();
+    if (!before) await cancelled();
+    assert.match(p.toast(), /^Stop: the command was sent, but the robot goes on\./);
+  }
+});
+
+test("'resume' that a stop overtook says so, and does not hide the answer to that stop", async () => {
+  for (const pressed of [true, false]) {
+    const resume = held();
+    const p = await open({ state: { ...newState(), robot: robot(5, { resume: true, stop: true }) }, on: { "/api/command": ({ command }) => (command === "resume" ? resume.promise : { ok: true, code: "accepted", obeyed: true, status: 2 }) } });
+    await p.command("resume");
+    if (pressed) await p.command("stop"); // else it came from Claude or another page
+    resume.give({ ok: false, code: "refused", newer: true, detail: "Not for the page." });
+    await p.settle();
+    assert.equal(p.toast(), pressed ? "Stop: the robot is not cleaning any more." : "Resume: another command came after it.");
+  }
 });
 
 test("after an accepted Stop the page no longer says that it waits for the robot to move", async () => {
@@ -1151,6 +1188,9 @@ test("after an accepted Stop the page no longer says that it waits for the robot
     assert.doesNotMatch(p.text("sub"), /waiting/);
     assert.equal(p.text("sum"), "Cancelling the start…");
     assert.deepEqual(p.buttons("halt"), ["stop"], "Stop can still be pressed");
+    p.server.on["/api/command"] = () => ({ ok: false, code: "refused" });
+    await p.command("stop", "halt");
+    assert.equal(p.text("sum"), "Cancelling the start…", "the first one was accepted");
     clean.give({ ok: false, code: "cancelled" });
     await p.settle();
     assert.doesNotMatch(p.text("sum"), /Cancelling/);
@@ -1170,8 +1210,11 @@ test("Stop, Pause and To the dock say what the robot did", async () => {
     ["dock", { obeyed: true, status: 6 }, "To the dock: the robot is on its way to the dock or there already.", "«На базу»: робот їде на базу або вже на ній."],
     ["stop", { obeyed: true, status: 9, starting: true }, `Stop: the robot is not cleaning any more.${START[0]}`, `«Стоп»: робот більше не прибирає.${START[1]}`],
     ["stop", { obeyed: false, status: 4 }, "Stop: the command was sent, but the robot goes on. Press it again, or press the button on the robot.", "«Стоп»: команду надіслано, але робот їде далі. Спробуйте ще раз або натисніть кнопку на самому роботі."],
-    ["stop", { obeyed: false, status: 4, late: true }, "Stop: the robot did not obey, so the program has just sent the command once more. Look at what it is doing.", "«Стоп»: робот не послухався, тож програма щойно надіслала команду ще раз. Гляньте, що він робить."],
+    ["pause", { obeyed: true, status: 2, starting: true, again: "stop" }, `Pause: the program sent Stop after it, and the robot stands still.${START[0]}`, `«Пауза»: програма надіслала після неї «Стоп», і робот стоїть.${START[1]}`],
+    ["pause", { obeyed: false, status: 4, late: true, again: "stop" }, "Pause: the robot did not obey, so the program has just sent Stop. Look at what it is doing.", "«Пауза»: робот не послухався, тож програма щойно надіслала «Стоп». Гляньте, що він робить."],
+    ["stop", { obeyed: false, status: 4, late: true, again: "stop" }, "Stop: the robot did not obey, so the program has just sent the command once more. Look at what it is doing.", "«Стоп»: робот не послухався, тож програма щойно надіслала команду ще раз. Гляньте, що він робить."],
     ["dock", { obeyed: false, status: 5 }, "To the dock: the command was sent, but the robot has not set off to the dock.", "«На базу»: команду надіслано, але робот не поїхав на базу."],
+    ["dock", { obeyed: false, status: 1 }, "To the dock: the command was sent, but the robot has not set off to the dock. It may be on the dock already.", "«На базу»: команду надіслано, але робот не поїхав на базу. Можливо, він уже на ній."],
     ["dock", { obeyed: false, status: 4 }, "To the dock: the command was sent, but the robot goes on. Press it again, or press the button on the robot.", "«На базу»: команду надіслано, але робот їде далі. Спробуйте ще раз або натисніть кнопку на самому роботі."],
     ["stop", { obeyed: null, status: 7 }, "Stop: the command was sent, but the dock is still working. If the robot sets off, press Stop again.", "«Стоп»: команду надіслано, але база ще працює. Якщо робот поїде, натисніть «Стоп» ще раз."],
     ["stop", { obeyed: null, status: null }, "Stop: the command was sent, but the program could not see whether the robot obeyed. Look at the robot.", "«Стоп»: команду надіслано, але не видно, чи робот послухався. Гляньте на нього."],
