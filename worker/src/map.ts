@@ -158,9 +158,11 @@ async function downloadMap(client: MiotClient, objName: string): Promise<{ text:
   let url: string | undefined;
   for (const path of ["/v2/home/get_interim_file_url_pro", "/v2/home/get_interim_file_url"]) {
     const json = await client.call(path, { obj_name: objName });
-    url = json?.result?.url;
-    if (json?.code === 0 && typeof url === "string") break;
-    url = undefined;
+    const found = (json.result as { url?: unknown } | null | undefined)?.url;
+    if (json.code === 0 && typeof found === "string") {
+      url = found;
+      break;
+    }
   }
   if (!url) throw new Error("The cloud gave no link to the map file.");
   const file = await client.download(url);

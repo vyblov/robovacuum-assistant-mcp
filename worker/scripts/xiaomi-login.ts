@@ -164,8 +164,8 @@ function openFile(file: string) {
 async function listDevices(session: Session, region: Region): Promise<Device[]> {
   const s = { ...session, region };
   const json = await miotRequest(s, "/home/device_list", { getVirtualModel: true, getHuamiDevices: 1, get_split_device: false, support_smart_home: true });
-  if (json?.code !== 0) throw new Error(`Xiaomi: ${json?.code} ${json?.message ?? ""}`.trim());
-  const list = (json?.result?.list ?? []) as Omit<Device, "region">[];
+  if (json.code !== 0) throw new Error(`Xiaomi: ${json.code} ${json.message ?? ""}`.trim());
+  const list = ((json.result as { list?: unknown } | null | undefined)?.list ?? []) as Omit<Device, "region">[];
   return list.map((d) => ({ ...d, did: String(d.did), model: d.model ?? "", region }));
 }
 

@@ -184,7 +184,7 @@ describe("cloud client", () => {
   it("calls the regional API with the session cookie and decrypts the answer", async () => {
     const { fetchFn, hits } = fakeXiaomi(new Set(["st-old"]));
     const json = await miotRequest(SESSION, "/miotspec/prop/get", { params: [] }, { fetch: fetchFn });
-    expect(json.result[0].value).toBe(9);
+    expect(json.result).toMatchObject([{ value: 9 }]);
     expect(hits[0]!.url).toBe("https://de.api.io.mi.com/app/miotspec/prop/get");
     expect(hits[0]!.cookie).toContain("serviceToken=st-old");
   });
