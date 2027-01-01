@@ -91,6 +91,22 @@ export function newPassword(dataDir: string): string {
   return password;
 }
 
+/**
+ * What the runtime starts: the Worker, which here gets each request only after it has been read to its end. The Worker
+ * refuses many requests without reading them. With a long one the runtime then closes the connection before it has
+ * taken the rest, and now and then the system throws the answer away together with the connection ("ECONNRESET").
+ * A request is held in memory once more for that, at most MAX_BODY_BYTES.
+ */
+const ENTRY = `
+import worker from "./index.js";
+export default {
+  ...worker,
+  async fetch(request, env, ctx) {
+    return worker.fetch(request.body ? new Request(request, { body: await request.arrayBuffer() }) : request, env, ctx);
+  },
+};
+`;
+
 /** `robot`: asked by the Worker through its binding ROBOT; null when everything goes through Xiaomi's cloud. */
 function runtimeOptions(s: Settings, login: ForServer, robot: Robot | null): MiniflareOptions {
   // One place for the date and the limits: the file the cloud deployment uses.
@@ -100,7 +116,10 @@ function runtimeOptions(s: Settings, login: ForServer, robot: Robot | null): Min
   if (!existsSync(script)) throw new Error("dist/index.js is missing: run `npm run build` first.");
   return convertV4MiniflareOptions({
     name: "robovacuum-assistant",
-    modules: [{ type: "ESModule", path: "index.js", contents: readFileSync(script, "utf8") }],
+    modules: [
+      { type: "ESModule", path: "entry.js", contents: ENTRY }, // the first one is the one that is started
+      { type: "ESModule", path: "index.js", contents: readFileSync(script, "utf8") },
+    ],
     compatibilityDate,
     compatibilityFlags: ["nodejs_compat"],
     bindings: {

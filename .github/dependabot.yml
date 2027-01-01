@@ -7,15 +7,18 @@ updates:
     schedule:
       interval: monthly
     groups:
-      # wrangler and the test plugin each ask for one exact version of miniflare, so they move together.
+      # wrangler and the test plugin ask for one exact version of miniflare, and the plugin for certain ones of vitest.
       cloudflare:
-        patterns: ["wrangler", "miniflare", "@cloudflare/*"]
+        patterns: ["wrangler", "miniflare", "vitest", "@cloudflare/*"]
       others:
         patterns: ["*"]
         update-types: [minor, patch]
     ignore:
       # typescript-eslint 8 works only with TypeScript below 6.1: take a new one by hand, together with the linter.
       - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # vitest 5 needs vite, which npm does not add because of worker/.npmrc: take a new one by hand, together with vite.
+      - dependency-name: vitest
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /

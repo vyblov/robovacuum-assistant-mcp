@@ -153,9 +153,11 @@ async function chooseHome(vacuum: Device, saved: Home | undefined, alone: boolea
 
 function openFile(file: string) {
   if (local) return; // no screen in a container: the link to the picture is printed
+  // On Windows Explorer opens it with the program for pictures. Not "cmd /c start": cmd takes an & in the name of a
+  // folder for the end of the command and runs the rest. The quotes: without them Explorer stops at a comma.
   const child =
     process.platform === "win32"
-      ? spawn("cmd", ["/c", "start", "", file], { detached: true, stdio: "ignore" })
+      ? spawn(path.join(process.env.SystemRoot ?? "C:\\Windows", "explorer.exe"), [`"${file}"`], { detached: true, stdio: "ignore", windowsVerbatimArguments: true })
       : spawn(process.platform === "darwin" ? "open" : "xdg-open", [file], { detached: true, stdio: "ignore" });
   child.on("error", () => {}); // nothing to open it with: the path is printed
   child.unref();
