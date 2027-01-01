@@ -26,6 +26,8 @@ const ERROR = 15;
 export const AT_DOCK = [2, 9, 7, 12, 14] as const;
 /** Statuses that do not tell whether the robot is on the dock: idle, pause, firmware update, error. */
 export const PLACE_UNKNOWN = [IDLE, PAUSED, 11, ERROR] as const;
+/** Those of them where docked() asks the history. During an update the dry clean waits anyway. */
+export const ASKS_HISTORY = [IDLE, PAUSED, ERROR] as const;
 
 // ---- what observations show ----
 
@@ -85,7 +87,7 @@ export type SlotFacts = {
   observations: Observation[];
   /** The last-job area/duration from before the slot, however old: it still shows a job that ran during an outage. */
   lastJob: Observation | null;
-  /** Where the history puts the robot just before the scheduled time; null when it does not tell. Read only when the status now leaves that open (PLACE_UNKNOWN). */
+  /** Where the history puts the robot just before the scheduled time; null when it does not tell. Read only for the three statuses where docked() needs it (ASKS_HISTORY). */
   place: "dock" | "away" | null;
   saved: Partial<SlotSettings>;
 };
@@ -206,8 +208,8 @@ export type CloseReason =
 /** `wait`: decide at a later check. */
 export type SlotDecision = "start" | "wait" | CloseReason;
 
-/** `last`: at the last check of the window, which cannot wait any more; `next` goes on to the row below. Without it both are the same. */
-type Rule = { when: (x: SlotSigns) => boolean; then: SlotDecision; last?: SlotDecision | "next" };
+/** `last`: at the last check of the window, which cannot wait any more. Without it both are the same. */
+type Rule = { when: (x: SlotSigns) => boolean; then: SlotDecision; last?: CloseReason };
 
 /** The rules, strongest first: the first row that fits decides. */
 export const RULES: readonly Rule[] = [
@@ -226,7 +228,7 @@ export const RULES: readonly Rule[] = [
   // the robot cannot go now
   { when: (x) => x.quiet, then: "wait", last: "quiet_hours" },
   { when: (x) => x.docked === "no", then: "wait", last: "not_on_dock" },
-  { when: (x) => x.lowBattery, then: "wait", last: "next" }, // it charges first; at the last check it goes as it is
+  { when: (x) => x.lowBattery && !x.lastCheck, then: "wait" }, // it charges first; at the last check it goes as it is
   // the owner wants it only without water
   { when: (x) => x.onlyWithoutWater && x.water === "unread", then: "wait", last: "has_water" },
   { when: (x) => x.onlyWithoutWater && x.water === "there", then: "has_water" },
@@ -235,11 +237,8 @@ export const RULES: readonly Rule[] = [
 ];
 
 export function judge(x: SlotSigns): SlotDecision {
-  for (const { when, then, last = then } of RULES) {
-    const decision = x.lastCheck ? last : then;
-    if (when(x) && decision !== "next") return decision;
-  }
-  throw new Error("no rule fits"); // never: the last row fits everything
+  const rule = RULES.find((r) => r.when(x))!; // the last row fits everything
+  return x.lastCheck ? (rule.last ?? rule.then) : rule.then;
 }
 
 // ---- the decision in words ----

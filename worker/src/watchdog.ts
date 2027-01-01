@@ -11,7 +11,7 @@
 import { forModel, isUnfamiliar, SLEEPING } from "./models.ts";
 import { damagedLogin, itemOk, type MiotClient } from "./session.ts";
 import { type AutoDryConfig, dueSlots, getConfig, type Slot } from "./schedule.ts";
-import { AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSettings, type SlotSigns, slotSigns } from "./slot.ts";
+import { ASKS_HISTORY, AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSettings, type SlotSigns, slotSigns } from "./slot.ts";
 import {
   addEvent,
   addObservation,
@@ -572,7 +572,7 @@ async function readSlotFacts(db: D1Database, s: RobotState, cfg: AutoDryConfig, 
   const observations = await observationsSince(db, slot.atMs - MAX_GAP_MS);
   const saved = await getSettings<SlotSettings>(db, "odd_seen_ms", "last_stop_ms", "hand_stop_ms", "pending_start", "start_in_progress", "robot_schedule_changed_ms");
   const lastJob = observations.findLast((o) => o.at_ms <= slot.atMs && o.area !== null) ?? (await observationWithArea(db, slot.atMs));
-  const place = isIn(s.status, PLACE_UNKNOWN) ? await placeBefore(db, slot.atMs) : null;
+  const place = isIn(s.status, ASKS_HISTORY) ? await placeBefore(db, slot.atMs) : null;
   return { slot, now, triedBefore, cfg, robot: s, observations, lastJob, place, saved };
 }
 
