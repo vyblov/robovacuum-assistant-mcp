@@ -1,10 +1,13 @@
 # docker compose up -d
-# The commands in docs/home.md were tried with Podman. This file is started only by the automatic check on GitHub,
-# without a robot. Please report how it went.
+# The commands in docs/home.md were tried with Podman, before `--pull` was added. This file is started only by the
+# automatic check on GitHub, without a robot. Please report how it went.
 # Put your settings into a file named .env next to this one; .env.example shows them.
 services:
   robovacuum-assistant:
-    build: .
+    build:
+      context: .
+      # The newest Node.js 24, even if an older one is on this computer.
+      pull: true
     image: robovacuum-assistant
     container_name: robovacuum-assistant
     init: true

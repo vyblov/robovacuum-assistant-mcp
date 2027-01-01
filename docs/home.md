@@ -20,7 +20,7 @@ cd robovacuum-assistant-mcp
 Put the time zone of your home into the second command ([list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), column "TZ identifier") and run:
 
 ```sh
-docker build -t robovacuum-assistant .
+docker build --pull -t robovacuum-assistant .
 docker run -d --name robovacuum-assistant --init --restart unless-stopped -p 127.0.0.1:8787:8787 -e TIMEZONE=Europe/Berlin -v robovacuum-assistant-data:/data robovacuum-assistant
 docker logs robovacuum-assistant
 docker exec -it robovacuum-assistant npm run login

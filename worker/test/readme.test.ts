@@ -116,11 +116,15 @@ describe("the setup in the README and in docs/", () => {
     expect(text).toContain(`a battery below ${/const LOW_BATTERY = (\d+);/.exec(src)![1]} %`);
   });
 
-  it("keeps the data in the same volume with docker run and with Compose", () => {
+  it("keeps the data in the same volume with docker run and with Compose, and builds with the newest Node.js in both", () => {
     const volume = /-v ([\w-]+):\/data/.exec(page("home"))![1]!;
     expect(volume).toBe("robovacuum-assistant-data");
     expect(compose).toContain(`\n    name: ${volume}\n`);
     expect(page("update")).toContain(`docker volume rm ${volume}`);
+    const builds = [...everything.matchAll(/docker build( [^\n`]+)/g)].map((m) => m[1]!);
+    expect(builds.length).toBeGreaterThan(1);
+    for (const b of builds) expect(b).toMatch(/^ --pull /);
+    expect(compose).toMatch(/\n {4}build:\n {6}context: \.\n(?: {6}#.*\n)* {6}pull: true\n/);
   });
 
   it("has a target for every link between the pages, and a link to every page on the first one", () => {

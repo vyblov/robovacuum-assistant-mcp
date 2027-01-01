@@ -17,7 +17,7 @@ If `git stash pop` says CONFLICT, open `wrangler.jsonc`. The part between `<<<<<
 
 **Update with Node.js only:** stop the program, then run `git pull`, `npm ci` and `npm run local`. If you use `PORT`, `PUBLIC_URL` or another variable, set it again before the last command; the program remembers only `TIMEZONE`.
 
-**Update with Docker**, in the main folder: `git pull`, the same `docker build`, `docker rm -f robovacuum-assistant`, and the same `docker run`. The data stays in the volume `robovacuum-assistant-data`.
+**Update with Docker**, in the main folder: `git pull`, the same `docker build`, `docker rm -f robovacuum-assistant`, and the same `docker run`. The data stays in the volume `robovacuum-assistant-data`. The `--pull` in the build command brings the newest Node.js 24 too. With Docker Compose: `git pull`, then `docker compose up -d --build`.
 
 If you came without Git, download the new ZIP. Copy your folder `.secrets` into the new folder, and your two ids and settings into the new `wrangler.jsonc`.
 
