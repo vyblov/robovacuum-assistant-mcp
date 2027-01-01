@@ -13,8 +13,8 @@ type Case = { req?: StartRequest; before?: Partial<Look>; looks: Partial<Look>[]
 /** Each look shows the robot as before the command, except for what is given. */
 function see({ req = { mode: 3 }, before = {}, looks, allowSleeping = true }: Case): Check {
   const first = { ...DOCK, ...before };
-  const sent = { req, before: first, expected: { 1: [4], 2: [17], 3: [16], 4: [4, 16, 17] }[req.mode], allowSleeping };
-  return looks.reduce<Check>((last, x) => judgeLook({ ...first, ...x }, last, sent), NO_LOOK);
+  const baseline = { req, before: first, expected: { 1: [4], 2: [17], 3: [16], 4: [4, 16, 17] }[req.mode], allowSleeping };
+  return looks.reduce<Check>((last, x) => judgeLook({ ...first, ...x }, last, baseline), NO_LOOK);
 }
 const dry: StartRequest = { mode: 1 };
 const kitchen: StartRequest = { mode: 3, rooms: [3] };
@@ -38,6 +38,7 @@ describe("what the looks after a start command mean", () => {
     ["it was going to charge before the start, and drives home now", { before: { status: 13 }, looks: [{ status: 6 }] }, { progress: "none" }],
     ["it is on the dock with a new last job", { looks: [{ mark: { area: 1, timeS: 20 } }] }, { progress: "set_off" }],
     ["a new last job, and the status does not read", { looks: [{ status: null, mark: { area: 1, timeS: 20 } }] }, { progress: "reacted", free: false }],
+    ["a new last job, and then nothing reads any more", { looks: [{ status: null, mark: { area: 1, timeS: 20 } }, { status: null, mark: { area: null, timeS: null } }] }, { progress: "reacted" }],
     ["nothing reads", { looks: [{ status: null, mark: { area: null, timeS: null } }] }, { progress: "none", free: false }],
     ["a state nobody knows, then the dock", { looks: [{ status: 1005 }, {}] }, { progress: "reacted", odd: true }],
     ["asleep, and the owner asked for the start", { looks: [{ status: SLEEPING }] }, { progress: "none", odd: false }],
@@ -47,6 +48,7 @@ describe("what the looks after a start command mean", () => {
     ["a room clean: 2.40 is the old one", { req: kitchen, before: { config: room(3) }, looks: [{ status: 5, config: room(3) }] }, { progress: "none" }],
     ["a room clean while the dock works", { req: kitchen, looks: [{ status: 7, config: room(3) }] }, { progress: "reacted", station: true }],
     ["a dry room clean while the dock works", { req: { ...kitchen, mode: 1 }, looks: [{ status: 7, config: room(1) }] }, { progress: "reacted", station: true }],
+    ["the dock works for a room clean in another mode, and then 2.40 does not read", { req: kitchen, looks: [{ status: 7, config: room(1) }, { status: 7, config: null }] }, { progress: "reacted", wrongMode: { text: "dry (vacuum only)", status: 4, mode: 1 } }],
     ["a room clean in another mode", { req: kitchen, looks: [{ status: 16, config: room(1) }] }, { progress: "running", wrongMode: { text: "dry (vacuum only)", status: 4, mode: 1 } }],
   ];
   for (const [what, seen, expected] of rows) it(what, () => expect(see(seen)).toMatchObject(expected));

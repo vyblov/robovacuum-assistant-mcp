@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { type Command, runCommand, saveAutoDry, startCleaning } from "../src/actions.ts";
 import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
 import { claimStart, forgetRobot, getSetting, putSetting, releaseStart, startWaits, whyCancelled } from "../src/store.ts";
+import { startClean } from "../src/start.ts";
 import { FLOOR } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
+import { AuthError } from "../src/xiaomi.ts";
 import { callTool, Clock, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, 10:00 in Kyiv: the scheduled wet clean.
@@ -235,6 +237,12 @@ describe("a stop while a start is being checked", () => {
     const r = await start({ mode: "dry", rooms: ["id 5"] });
     expect(r.result).toBe("cancelled");
     expect(robot.log.filter((l) => !l.startsWith("call "))).toEqual(["action 2.2 []"]); // the mode is not touched either
+  });
+
+  it("when the dock has begun to work: the result keeps that the robot reacted", async () => {
+    robot.startSteps = [{ status: 7 }];
+    const cancelled = async () => (robot.status === 7 ? ("stopped" as const) : null);
+    expect(await startClean(robot, { mode: 3 }, { timeoutMs: 25_000, pollMs: 5_000, now: clock.now, sleep: clock.sleep, cancelled })).toMatchObject({ outcome: "cancelled", sent: true, progress: "reacted" });
   });
 
   it("while the settings are still being read: the carpet settings are not changed after it", async () => {
@@ -1689,6 +1697,17 @@ describe("the cloud does not answer a start command", () => {
     const r = await start({ mode: "wet" });
     expect(r.result).toBe("failed");
     expect(r.detail).toContain("It is not clear whether the command arrived");
+  });
+
+  it("because the login has expired: then the command never reached the robot, and the answer does not say to watch it", async () => {
+    const act = robot.action.bind(robot);
+    robot.action = async (siid, aiid, input) => {
+      if (aiid === 1 || aiid === 4) throw new AuthError(401, "expired");
+      return act(siid, aiid, input);
+    };
+    const r = await start({ mode: "dry" });
+    expect(r.result).toBe("failed");
+    expect(r.detail).toContain("The robot did not accept the command");
   });
 
   it("only the second one got no answer: the first was accepted, so the start stays under watch", async () => {

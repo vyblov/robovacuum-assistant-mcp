@@ -3,10 +3,11 @@
 // startClean does this in order:
 //   1. look at the robot, and say why it must not start now, if so (whyNotNow);
 //   2. write the settings (avoidCarpets, planSettings, writePlan);
-//   3. send the command and look; send the other one, once, if nothing at all happened (sendAndWatch);
+//   3. send the command and look; send the other one, once, if nothing at all happened (sendAndWatch); if the robot seems to clean
+//      in another mode than asked, look on for a while, which also shows when it leaves the floor again (settleMode);
 //   4. say how it ended (endOf).
-// What one look means is decided in judgeLook. What the robot understands is in vacuum.ts; the one start at a time and
-// what is remembered about it, in watchdog.ts.
+// What one look means is decided in judgeLook; only settleMode judges its own looks. What the robot understands is in vacuum.ts;
+// the one start at a time and what is remembered about it, in watchdog.ts.
 import { hasProp, isUnfamiliar, needProfile, type Profile, SLEEPING } from "./models.ts";
 import { itemOk, MIOT, type MiotClient, miotErrorText, type PropValue } from "./session.ts";
 import {
@@ -52,15 +53,16 @@ export type JobMark = { area: number | null; timeS: number | null };
 /**
  * How far a start got, as far as the program saw:
  * `none`: no reaction. `reacted`: the robot or its dock took the command, so it is not sent again. `set_off`: the robot drove off and
- * was stopped or sent home, at the robot or in Mi Home, before it was seen on the floor. `running`: it cleans. `left`: it was seen
- * on the floor and has left it since, while the program was still looking at its mode.
+ * came back or stopped before it was seen on the floor; only without a new fault does that mean that somebody stopped it
+ * (stoppedByHand). `running`: it cleans. `left`: it was seen on the floor and has left it since, while the program was still
+ * looking at its mode.
  */
 export type Progress = "none" | "reacted" | "set_off" | "running" | "left";
 
 export type StartResult = {
   /** "started", "accepted" (sent, but the robot does not clean yet, or not any more), "failed", "busy", or "cancelled" (the owner stopped the robot meanwhile). */
   outcome: "started" | "accepted" | "failed" | "busy" | "cancelled";
-  /** Of a cancelled start it may say less than the robot did: nobody looks at the robot for that one any more. */
+  /** Of a cancelled start: as far as it was seen before the stop. */
   progress: Progress;
   /** True once a start command was accepted, or the robot got one and did not confirm it; false means nothing was sent that could run. */
   sent: boolean;
@@ -81,7 +83,7 @@ export type StartResult = {
   markBefore: JobMark;
 };
 
-/** The robot had set off, and somebody stopped it at the robot or in Mi Home. */
+/** The robot had set off, and somebody stopped it at the robot or in Mi Home. After a new fault the outcome is "failed". */
 export const stoppedByHand = (r: StartResult) => r.outcome === "accepted" && r.progress === "set_off";
 
 export type Timing = {
@@ -191,7 +193,7 @@ function lookOf(r: PropValue[]): Look {
 }
 
 /** What the looks after the command are compared with. */
-export type Sent = {
+export type Baseline = {
   req: StartRequest;
   before: Look;
   /** The floor status this mode should show; empty (no wrong-mode note) for a model whose specification has none. */
@@ -221,7 +223,7 @@ export type Check = {
 export const NO_LOOK: Check = { progress: "none", station: false, odd: false, free: false, status: null, wrongMode: null, faults: [] };
 
 /** What one more look adds to `last`. Asks the robot nothing. */
-export function judgeLook(now: Look, last: Check, { req, before, expected, allowSleeping }: Sent): Check {
+export function judgeLook(now: Look, last: Check, { req, before, expected, allowSleeping }: Baseline): Check {
   const { status } = now;
   const rooms = req.rooms ?? [];
   const moved = isIn(status, FLOOR);
@@ -230,8 +232,7 @@ export function judgeLook(now: Look, last: Check, { req, before, expected, allow
   // 2.40 may still hold the last room clean, or be filled when the command is accepted: it is
   // proof only when it changed to the requested rooms and the robot also left its starting status.
   const freshConfig = rooms.length > 0 && now.config !== before.config && roomsInConfig(now.config, rooms);
-  const left = status !== null && status !== before.status && !isIn(status, DOCKED_IDLE) && status !== 15 && !isUnfamiliar(status);
-  const roomsOk = freshConfig && left;
+  const roomsOk = freshConfig && status !== null && status !== before.status && !isIn(status, DOCKED_IDLE) && status !== 15 && !isUnfamiliar(status);
   // Station work is how a start with the mop begins; for a dry whole-home start it is not a reaction to the command.
   // A new status this program cannot judge is not a proof of a start, but a second command could disturb the robot.
   const odd = last.odd || (isUnfamiliar(status) && status !== before.status && !(allowSleeping && status === SLEEPING));
@@ -267,14 +268,14 @@ export function judgeLook(now: Look, last: Check, { req, before, expected, allow
 const stopCame = async (t: Timing) => (await t.cancelled?.().catch(() => null)) === "stopped";
 
 /** Looks at the robot until it has started, came back or refused, the owner stops it, or the time is over. */
-async function waitForStart(client: MiotClient, sent: Sent, t: Timing, untilMs: number, last: Check): Promise<Check> {
-  const props = [P.status, P.faultIds, P.area, P.time, ...(sent.req.rooms?.length ? [P.cleaningConfig] : [])];
+async function waitForStart(client: MiotClient, baseline: Baseline, t: Timing, untilMs: number, last: Check): Promise<Check> {
+  const props = [P.status, P.faultIds, P.area, P.time, ...(baseline.req.rooms?.length ? [P.cleaningConfig] : [])];
   for (;;) {
     await t.sleep(Math.max(0, Math.min(t.pollMs, untilMs - t.now())));
     if (await stopCame(t)) return { ...last, stopped: true };
     // One failed poll says nothing about the robot: keep waiting.
     const r = await client.getProps(props).catch(() => null);
-    if (r) last = judgeLook(lookOf(r), last, sent);
+    if (r) last = judgeLook(lookOf(r), last, baseline);
     if (last.progress === "running" || last.progress === "set_off" || last.faults.length || t.now() >= untilMs) return last;
   }
 }
@@ -287,7 +288,7 @@ async function waitForStart(client: MiotClient, sent: Sent, t: Timing, untilMs: 
 const MODE_SETTLES_MS = 15_000;
 
 /** The robot has started, but as it seems in another mode than asked (`check.wrongMode`): does that stay so? Sends nothing. */
-async function settleMode(client: MiotClient, { req, before, expected }: Sent, check: Check, t: Timing, deadline: number): Promise<Check> {
+async function settleMode(client: MiotClient, { req, before, expected }: Baseline, check: Check, t: Timing, deadline: number): Promise<Check> {
   const profile = needProfile(client.model);
   const rooms = req.rooms ?? [];
   const untilMs = Math.min(deadline, t.now() + MODE_SETTLES_MS);
@@ -311,24 +312,23 @@ async function settleMode(client: MiotClient, { req, before, expected }: Sent, c
   while (t.now() < untilMs) {
     await t.sleep(Math.min(t.pollMs, untilMs - t.now()));
     if (await stopCame(t)) return { ...check, stopped: true };
-    const r = await client.getProps([P.status, P.faultIds, ...(rooms.length ? [P.cleaningConfig] : [])]).catch(() => []);
-    const seen = num(valueOf(r, P.status));
-    if (seen === null || isUnfamiliar(seen)) continue;
+    const look = await client.getProps([P.status, P.faultIds, ...(rooms.length ? [P.cleaningConfig] : [])]).then(lookOf, () => null);
+    const seen = look?.status ?? null;
+    if (!look || seen === null || isUnfamiliar(seen)) continue;
     const floor = isIn(seen, FLOOR);
     if (onFloor && !floor) {
       // Stopped, in error, or washing the mop. A mode that was seen only once is not judged.
       const settled = seen === 15 || isIn(seen, DOCKED_IDLE);
-      const faults = (parseFaultIds(valueOf(r, P.faultIds)) ?? []).filter((f) => settled || (before.faults !== null && !before.faults.includes(f)));
+      const faults = (look.faults ?? []).filter((f) => settled || (before.faults !== null && !before.faults.includes(f)));
       return { ...check, status: seen, faults, progress: "left", wrongMode: fits || wrong < 2 ? null : wrongMode };
     }
     status = seen;
     onFloor ||= floor;
-    const config = rooms.length ? str(valueOf(r, P.cleaningConfig)) : null;
-    const ours = rooms.length > 0 && roomsInConfig(config, rooms);
-    fresh ||= ours && config !== before.config;
-    const cm = ours && fresh ? configMode(config) : null;
+    const ours = rooms.length > 0 && roomsInConfig(look.config, rooms);
+    fresh ||= ours && look.config !== before.config;
+    const cm = ours && fresh ? configMode(look.config) : null;
     let told = true;
-    if (floor && expected.length && !isIn(seen, expected) && !isIn(seen, ANY_MODE_FLOOR)) wrongMode = { text: statusText(seen), status: seen! };
+    if (floor && expected.length && !isIn(seen, expected) && !isIn(seen, ANY_MODE_FLOOR)) wrongMode = { text: statusText(seen), status: seen };
     else if (cm === req.mode) return { ...check, status, wrongMode: null };
     else if (cm !== null) wrongMode = { text: MODE_TEXT[cm]!, status: STATUS_OF_MODE[cm]!, mode: cm };
     else told = false;
@@ -462,53 +462,54 @@ async function sendStart(client: MiotClient, { label, action, input }: Command, 
 }
 
 /**
- * How the sending went. `answer`: the better one of the two commands. `cancelled`: the start is over, and why. `off`: the automation
- * was turned off; the robot may still act on the first command, so that one is followed up and no other is sent.
+ * How the sending went. `answer`: the better one of the two commands. `over`: a stop or "off" ended the start; what to tell the owner.
+ * `off`: the automation was turned off; the robot may still act on the first command, so that one is followed up and no other is sent.
  */
-type Watched = { answer: Answer; check: Check; cancelled?: string; off?: boolean };
+type Watched = { answer: Answer; check: Check; over?: string; off?: boolean };
 
 /** Sends the command and looks for the start. Without any reaction it sends the other command, once. */
-async function sendAndWatch(client: MiotClient, sent: Sent, t: Timing, deadline: number, steps: string[]): Promise<Watched> {
-  const [first, second] = commandsFor(client, sent.req);
+async function sendAndWatch(client: MiotClient, baseline: Baseline, t: Timing, deadline: number, steps: string[]): Promise<Watched> {
+  const [first, second] = commandsFor(client, baseline.req);
   let answer = await sendStart(client, first, steps);
-  let check: Check = { ...NO_LOOK, free: !mayRun(answer), status: sent.before.status };
+  // Refused: the robot does nothing for it, so the other command may go out without a look.
+  let check: Check = { ...NO_LOOK, free: !mayRun(answer), status: baseline.before.status };
   let off = false;
-  const cancelled = (why: string): Watched => ({ answer, check, cancelled: why });
-  if (answer === "overtaken") return cancelled(CANCELLED_TEXT.stopped);
+  const endedBy = (text: string): Watched => ({ answer, check, over: text });
+  if (answer === "overtaken") return endedBy(CANCELLED_TEXT.stopped);
   if (mayRun(answer)) {
     // The stop is noted before it is sent: one that is not noted by now leaves after this start command.
-    if (await stopCame(t)) return cancelled(recalledText(await t.stopAgain?.()));
+    if (await stopCame(t)) return endedBy(recalledText(await t.stopAgain?.()));
     // Give the first command most of the time; keep a share for the fallback.
-    check = await waitForStart(client, sent, t, t.now() + Math.max(t.pollMs, Math.round((deadline - t.now()) * 0.6)), check);
-    if (check.stopped) return cancelled(recalledText());
+    check = await waitForStart(client, baseline, t, t.now() + Math.max(t.pollMs, Math.round((deadline - t.now()) * 0.6)), check);
+    if (check.stopped) return endedBy(recalledText());
   }
 
   if (check.progress === "reacted" && !check.faults.length && t.now() < deadline) {
     // The station is working on the start: wait for the floor (or a fault), without a second command.
-    check = await waitForStart(client, sent, t, deadline, check);
+    check = await waitForStart(client, baseline, t, deadline, check);
   } else if (check.progress === "none" && t.now() < deadline) {
     // Also without a reaction: the owner may have stopped the robot before it was seen moving.
     const why = (await t.cancelled?.()) ?? null;
-    if (why === "stopped" && mayRun(answer)) return cancelled(recalledText());
-    if (why === "stopped" || (why && !arrived(answer))) return cancelled(CANCELLED_TEXT[why]);
+    if (why === "stopped" && mayRun(answer)) return endedBy(recalledText());
+    if (why === "stopped" || (why && !arrived(answer))) return endedBy(CANCELLED_TEXT[why]);
     if (why) {
       off = true;
       steps.push("no second command: the automation was turned off");
     } else if (!check.free) {
       steps.push("no second command: the robot's state could not be read, or the dock was busy");
-      check = await waitForStart(client, sent, t, deadline, check);
+      check = await waitForStart(client, baseline, t, deadline, check);
     } else {
       const again = await sendStart(client, second, steps);
       answer = better(answer, again);
-      if (again === "overtaken") return cancelled(CANCELLED_TEXT.stopped);
+      if (again === "overtaken") return endedBy(CANCELLED_TEXT.stopped);
       if (mayRun(again)) {
-        if (await stopCame(t)) return cancelled(recalledText(await t.stopAgain?.()));
-        check = await waitForStart(client, sent, t, deadline, check);
+        if (await stopCame(t)) return endedBy(recalledText(await t.stopAgain?.()));
+        check = await waitForStart(client, baseline, t, deadline, check);
       }
     }
   }
-  if (check.progress === "running" && check.wrongMode && t.now() < deadline) check = await settleMode(client, sent, check, t, deadline);
-  return check.stopped ? cancelled(recalledText()) : { answer, check, off };
+  if (check.progress === "running" && check.wrongMode && t.now() < deadline) check = await settleMode(client, baseline, check, t, deadline);
+  return check.stopped ? endedBy(recalledText()) : { answer, check, off };
 }
 
 // ---- how it ended ----
@@ -587,8 +588,8 @@ type Log = Pick<StartResult, "steps" | "notApplied" | "modeChanged">;
  * Sets the mode, sends the start command and checks that the robot really started (any floor
  * status). If it did not react at all, tries the alternative command once (vacuum-only action for dry whole-home
  * cleans, piid-tagged room ids for room cleans). With `carpets: "avoid"` it starts only once the robot
- * shows the carpet settings. Throws only before any start command was
- * sent (reading the robot or changing its mode failed); after that, errors become steps.
+ * shows the carpet settings. Throws when the robot or the database does not answer before the first start command, and
+ * when the database does not answer right before the second one. No other error ends a start whose command is out.
  */
 export async function startClean(client: MiotClient, req: StartRequest, t: Timing): Promise<StartResult> {
   const profile = needProfile(client.model);
@@ -653,10 +654,10 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
   if ((why = await cancelled())) return end(cancelledEnd(why));
   // Minutes or hours late: the computer was asleep, or the cloud hung. Nobody expects the robot to set off now.
   if (t.now() > deadline + 60_000) return end(failed("The clean was not started: getting ready took too long. Try again."));
-  const sent: Sent = { req, before, expected: FLOOR_FOR_MODE[req.mode].filter(profile.hasStatus), allowSleeping: !!t.allowSleeping };
-  const watched = await sendAndWatch(client, sent, t, deadline, log.steps);
-  const { answer, check, cancelled: over } = watched;
-  if (over) return end({ outcome: "cancelled", detail: over, sent: arrived(answer), status: check.status });
+  const baseline: Baseline = { req, before, expected: FLOOR_FOR_MODE[req.mode].filter(profile.hasStatus), allowSleeping: !!t.allowSleeping };
+  const watched = await sendAndWatch(client, baseline, t, deadline, log.steps);
+  const { answer, check, over } = watched;
+  if (over) return end({ outcome: "cancelled", progress: check.progress, detail: over, sent: arrived(answer), status: check.status });
   return end({
     progress: check.progress,
     sent: check.progress !== "none" || arrived(answer),

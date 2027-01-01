@@ -201,6 +201,7 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
     mark: retry?.mark ?? res.markBefore,
     ...(slotMs !== undefined ? { slotMs } : {}),
     ...(res.unclear ? { unclear: true } : {}),
+    // Not for a start sent on the way home: washing after that is how the clean before ends, no reason to give this start up (handlePendingStart).
     ...(res.progress !== "none" && !res.homeward ? { reacted: true } : {}),
     ...(res.progress === "set_off" ? { ran: true } : {}),
     ...(res.homeward ? { homeward: true } : {}),
@@ -610,7 +611,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   try {
     res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: signs.docked === "paused" });
   } catch (e) {
-    await retryLater((e as Error).message); // startClean throws only before any start command
+    await retryLater((e as Error).message); // nearly always before any start command: see startClean
     return true;
   }
   if (res.outcome === "cancelled") {
