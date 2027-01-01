@@ -14,7 +14,7 @@
 // - The robot answers one request at a time; asked for more at once it stays silent. So there is one queue.
 // - It also stays silent, without an error, when an answer would be too long. So reads are split.
 // - It may obey a command and not confirm it. So a start is sent once and never repeated here: startClean in
-//   src/vacuum.ts looks at the robot first. Only what does no harm twice is repeated.
+//   src/start.ts looks at the robot first. Only what does no harm twice is repeated.
 // - Its Wi-Fi does not like many questions: an X20 Max that was asked every second or more often dropped out of the
 //   network for up to 40 seconds now and then; asked every 5 seconds, it did not. The panel asks every 15.
 // - It was gone for longer too: in the quarter of an hour after a clean, on the dock and asked every 30 seconds, again
