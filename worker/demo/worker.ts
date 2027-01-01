@@ -2,6 +2,7 @@
 // The password is in demo/wrangler.jsonc. To show another state, open for example
 //   /demo?status=15&faults=210030     no clean water
 //   /demo?status=4                    the robot is cleaning and drives over the map
+//   /demo?status=4&ignoreHalts=9      it does not obey Stop, Pause and To the dock; with 1 it obeys the second Stop
 //   /demo?offline=1                   the robot is offline
 //   /demo?model=xiaomi.vacuum.pv81gl  an untested model
 import worker from "../src/index.ts";
@@ -73,7 +74,7 @@ export default {
         if (k === "faults") robot.faults = v.split(",").map(Number);
         if (k === "offline") robot.offline = v === "1";
         if (k === "model") robot.model = v;
-        if (k === "ignoreStarts") robot.ignoreStarts = Number(v);
+        if (k === "ignoreStarts" || k === "ignoreHalts") robot[k] = Number(v);
       }
       return Response.json({ status: robot.status, faults: robot.faults, offline: robot.offline, model: robot.model });
     }
