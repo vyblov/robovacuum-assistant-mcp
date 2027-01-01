@@ -85,8 +85,9 @@ test("a visitor cannot send the headers by which the runtime is controlled", asy
   const meta = (headers = {}) => call("/.well-known/oauth-protected-resource/mcp", { headers });
   const { status, text } = await meta();
   assert.equal(status, 200);
-  for (const [name, value] of [["MF-Original-URL", "https://evil.example/"], ["MF-Proxy-Shared-Secret", "x"], ["MF-Route-Override", "x"], ["MF-CF-Blob", "{}"], ["MF-Disable-Pretty-Error", "x"]] as const) {
-    const r = await meta({ [name]: value });
+  // Two of Miniflare's own. Others, such as MF-Original-URL, change nothing in the answer here.
+  for (const name of ["MF-Proxy-Shared-Secret", "MF-Route-Override"]) {
+    const r = await meta({ [name]: "x" });
     assert.deepEqual([r.status, r.text], [status, text], name);
   }
 });
@@ -190,10 +191,18 @@ test("without TIMEZONE the last one given is used, and the first line says where
   assert.equal(settingsFrom({ ROBOVACUUM_DATA: dataDir }).timezone, "Europe/Berlin");
 });
 
-test("is open only to this computer, unless HOST says otherwise", () => {
+test("is open only to this computer, unless HOST says otherwise", async () => {
   const host = (env: object) => settingsFrom({ TIMEZONE: "Etc/UTC", ROBOVACUUM_DATA: dataDir, ...env }).host;
   assert.equal(host({}), "127.0.0.1");
   assert.equal(host({ HOST: "0.0.0.0" }), "0.0.0.0");
+  const opens = (address: string) => new Promise<boolean>((resolve) => {
+    const socket = connect({ port: Number(new URL(app.url).port), host: address, timeout: 5000 });
+    const end = (is: boolean) => (socket.destroy(), resolve(is));
+    socket.on("connect", () => end(true)).on("error", () => end(false)).on("timeout", () => end(false));
+  });
+  assert.equal(await opens("127.0.0.1"), true);
+  // Also this computer, but it answers only if the program listens on every address. A Mac normally does not have it: there this proves nothing.
+  assert.equal(await opens("127.0.0.2"), false);
 });
 
 test("no other user of the computer can read the files with secrets", () => {
@@ -211,12 +220,14 @@ test("no other user of the computer can read the files with secrets", () => {
       assert.equal(statSync(file).mode & 0o777, 0o600);
       return;
     }
+    // icacls writes letters outside ASCII in the code page of the console, so only the others are compared.
+    const ascii = (s: string) => s.toLowerCase().replace(/[^\x20-\x7e]/g, "");
     for (const p of [dir, file]) {
       const { stdout } = spawnSync("icacls", [p], { encoding: "utf8", windowsHide: true });
       // One line for each user or group that may use it.
       const who = stdout.split("\n").filter((l) => /:\(/.test(l));
       assert.equal(who.length, 1, stdout);
-      assert.ok(who[0]!.toLowerCase().includes(`${process.env.USERNAME}:`.toLowerCase()), stdout);
+      assert.ok(ascii(who[0]!).includes(ascii(`${process.env.USERDOMAIN}\\${process.env.USERNAME}:`)), stdout);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
