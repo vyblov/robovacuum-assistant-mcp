@@ -4,7 +4,7 @@ import { type Deps, startCleaning } from "../src/actions.ts";
 import { isAllowed } from "../src/auth.ts";
 import { handlePanel } from "../src/panel.ts";
 import { passwordSession, readSession } from "../src/panel-session.ts";
-import { MIN_PASSWORD_LENGTH, passwordMatches, passwordTag } from "../src/password.ts";
+import { MIN_PASSWORD_LENGTH, passwordMatches, passwordTag, same } from "../src/password.ts";
 import { getConfig } from "../src/schedule.ts";
 import { RobotSilent } from "../src/session.ts";
 import { getSetting, putSetting } from "../src/store.ts";
@@ -107,6 +107,28 @@ describe("panel", () => {
       const old = (await passwordSession(new Request(BASE), noLimit, now - 2 * DAY)).split(";")[0]!;
       expect((await call(deps, "/api/state", undefined, { cookie: old })).headers.getSetCookie()).toHaveLength(1);
       expect((await call(deps, "/api/state", undefined, { cookie })).headers.getSetCookie()).toEqual([]);
+    });
+
+    it("refuses a session that would last longer than 30 days, although it is signed correctly", async () => {
+      const now = Date.now();
+      const c = (await passwordSession(new Request(BASE), noLimit, now + 2 * DAY)).split(";")[0]!;
+      const at = (t: number) => readSession(new Request(BASE, { headers: { Cookie: c } }), noLimit, t);
+      expect(await at(now)).toBeNull();
+      expect(await at(now + 2 * DAY)).not.toBeNull();
+    });
+
+    it("takes no password of 15 characters", async () => {
+      // The numbers themselves, not MIN_PASSWORD_LENGTH: a lower limit must not go unnoticed.
+      const opens = (p: string) => passwordMatches(p, withEnv({ OWNER_PASSWORD: p }));
+      expect(await opens("x".repeat(15))).toBe(false);
+      expect(await opens("x".repeat(16))).toBe(true);
+    });
+
+    it("compares a password as a whole: none of 3,000 wrong ones passes", async () => {
+      // Every comparison has its own random key. One that looked only at the first byte would let about 12 of them pass.
+      const passed = await Promise.all(Array.from({ length: 3000 }, (_, i) => same(`wrong-${i}`, PASSWORD)));
+      expect(passed).not.toContain(true);
+      expect(await same(PASSWORD, PASSWORD)).toBe(true);
     });
 
     it("stays shut without a password or with a short one", async () => {

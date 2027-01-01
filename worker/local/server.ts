@@ -123,6 +123,9 @@ function runtimeOptions(s: Settings, login: ForServer, robot: Robot | null): Min
   });
 }
 
+/** The statements of a migration file. Enough for the files there are; local/migrations.test.ts compares it with Cloudflare's own way. */
+export const statementsOf = (sql: string) => sql.replace(/--.*$/gm, "").split(";").map((x) => x.trim()).filter(Boolean);
+
 /** Creates the tables: every file in migrations/ once, in order. */
 async function migrate(mf: Miniflare): Promise<void> {
   const db = await mf.getD1Database("DB");
@@ -131,8 +134,7 @@ async function migrate(mf: Miniflare): Promise<void> {
   const dir = path.join(workerDir, "migrations");
   for (const name of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
     if (done.has(name)) continue;
-    const sql = readFileSync(path.join(dir, name), "utf8").replace(/--.*$/gm, "");
-    const statements = sql.split(";").map((x) => x.trim()).filter(Boolean);
+    const statements = statementsOf(readFileSync(path.join(dir, name), "utf8"));
     // One transaction: a file is applied whole or not at all.
     await db.batch([...statements.map((x) => db.prepare(x)), db.prepare("INSERT INTO local_migrations (name) VALUES (?)").bind(name)]);
   }
