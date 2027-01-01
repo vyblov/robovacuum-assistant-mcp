@@ -433,11 +433,11 @@ MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, O
 
 ### Why it is built this way
 
-- **A program of its own, not Home Assistant.** I wanted to tell Claude to clean, by text or by voice, without keeping a server running at home. And I was curious to build it myself.
-- **On Cloudflare through Xiaomi's cloud, at home directly.** Through the cloud the program works from anywhere, and nothing in the home network has to be opened to the internet. The price is that Xiaomi can change or block this access (see [Limits](#limits)). A program that already runs at home does not need that detour: it goes on working when Xiaomi's login expires. The robot itself stays connected to Xiaomi's cloud, for Mi Home.
+- **A program of its own, not Home Assistant.** I wanted to tell Claude to clean, by text or by voice, and I was curious to build it myself.
+- **Two places to run it.** It began on Cloudflare, because I did not want to keep a server running at home. There is nothing to look after there: the database, the timer and a secure address are all in one place, and I already knew it from other projects. The version for your own computer came later, so that people without a Cloudflare account can use the program too, and it does not depend on Cloudflare alone.
+- **Each place reaches the robot in its own way.** Cloudflare is outside your home network, so it goes through Xiaomi's cloud. That works from anywhere, and nothing at home has to be opened to the internet. The price is that Xiaomi can change or block this access (see [Limits](#limits)). At home the program talks to an X20 Max directly and needs Xiaomi's cloud only for the map, or not at all. Commands go on working when Xiaomi's login expires. The robot itself stays connected to Xiaomi's cloud, for Mi Home.
 - **The way to the robot never changes by itself.** If the program went over to the cloud when the robot does not answer at home, the same command could reach the robot twice, and you would not know what goes through Xiaomi.
-- **Cloudflare Workers as the main place.** There is no server to look after. The database, the timer and a secure address are all in one place, and I already knew it from other projects.
-- **One code for Cloudflare and for your own computer.** Only the last step to the robot differs. A mistake is fixed once, people without a Cloudflare account can use the program too, and it does not depend on Cloudflare alone.
+- **One code for both places.** Only the last step to the robot differs, so a mistake is fixed once.
 
 ### How a start works
 
