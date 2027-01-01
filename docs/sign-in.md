@@ -1,6 +1,6 @@
 # Optional ways to sign in
 
-The password is enough. GitHub and Google are two more ways to open the panel and to connect Claude or ChatGPT.
+The password is enough. GitHub and Google are two more ways to open the panel and to connect Claude or ChatGPT. The commands run in the folder `worker`.
 
 Without Cloudflare: use your `PUBLIC_URL` instead of the workers.dev address, and give the same names and values as environment variables instead of `wrangler.jsonc` and `wrangler secret put` (Docker: `-e NAME=value` for each; Compose: in the file `.env`).
 

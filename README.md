@@ -54,7 +54,7 @@ The robot is simulated, and nothing is sent to Xiaomi. Cloudflare's tool `wrangl
 - **Directly in the home network, on a real X20 Max:** one dry clean of one room with pause, resume, stop and the way back to the dock, without the cloud.
 - **Not yet, on Cloudflare:** the setup from zero with the password.
 - **Not yet, at home:** a clean in the way that the login chooses (directly, with the map from the cloud); Docker with a robot; a Mac, a real Linux machine or a Raspberry Pi; an address from Tailscale or a tunnel.
-- **Not yet, anywhere:** any other model.
+- **Not yet, anywhere:** another water level or number of passes, leaving real carpets alone, and any other model.
 
 The tests use a simulated robot. The full list, and the known limits: [docs/limits.md](docs/limits.md).
 
@@ -64,7 +64,7 @@ In both places the robot has to be in the Mi Home app first.
 
 | | On Cloudflare | On your own computer or server |
 |---|---|---|
-| You need | a Cloudflare account (the free plan is enough), Git, Node.js | a computer that stays on, in the same home network as the robot, with Docker, Podman or Node.js |
+| You need | a Cloudflare account (the free plan is enough), Git, Node.js | a computer that stays on, in the same home network as the robot, Git, and Docker, Podman or Node.js |
 | The way to the robot | through Xiaomi's cloud | directly or through Xiaomi's cloud |
 | For your phone, Claude and ChatGPT | the program gets its own https address | you need an https address, for example from Tailscale (not tried yet) |
 | Steps | [docs/cloudflare.md](docs/cloudflare.md) | [docs/home.md](docs/home.md) |
@@ -77,7 +77,7 @@ If the panel sends you to the README, this is what to do. The commands run in th
 |---|---|
 | The Xiaomi login is not set up yet, or has expired | on Cloudflare `npm run login -- --upload`, [step 6](docs/cloudflare.md) of the setup; at home `npm run login` (Docker: `docker exec -it robovacuum-assistant npm run login`) |
 | The robot does not answer to the saved key | at home `npm run login` again; [more about the key](docs/home.md#directly-or-through-the-cloud) |
-| The time zone is not set, or does not exist | on Cloudflare [step 3](docs/cloudflare.md) of the setup, then `npm run deploy`; at home [set `TIMEZONE`](docs/home.md#with-nodejs-only) and start the program again |
+| The time zone is not set, or does not exist | on Cloudflare set `TIMEZONE` as in [step 3](docs/cloudflare.md) of the setup, then `npm run deploy` |
 | There is no password yet | `npm run password`, [step 5](docs/cloudflare.md) of the setup on Cloudflare |
 
 ## If you use Home Assistant
@@ -85,7 +85,7 @@ If the panel sends you to the README, this is what to do. The commands run in th
 Look at these too:
 
 - Home Assistant has had [its own MCP server](https://www.home-assistant.io/integrations/mcp_server/) since version 2025.2. Its page shows how to connect Claude and ChatGPT. Claude, and ChatGPT on the web, reach it only if your Home Assistant can be reached from the internet.
-- Xiaomi supports [an official integration for Home Assistant](https://github.com/XiaoMi/ha_xiaomi_home). You sign in through Xiaomi's own page (OAuth), and you can take this access back later in the Xiaomi Home app.
+- Xiaomi supports [an official integration for Home Assistant](https://github.com/XiaoMi/ha_xiaomi_home). You sign in through Xiaomi's own page (OAuth), and you can take this access back later in the Mi Home app (Xiaomi calls it Xiaomi Home).
 
 What they can do with a robot vacuum is not compared here.
 

@@ -24,4 +24,4 @@ Nothing at all was tried on the 37 untested models. On the X20 Max, these work t
 - How long the robot still reports its old status after a stop.
 - Whether switching the general mode to dry is enough for rooms with their own settings in Mi Home.
 
-The setup on Cloudflare as described here, from zero and with the password, has not been done on a real account yet. My own copy, with nearly the same code, runs there and signs in with GitHub. The commands of [step 2](cloudflare.md) and the removal commands were tried only with a stand-in for Cloudflare.
+The setup on Cloudflare as described in [docs/cloudflare.md](cloudflare.md), from zero and with the password, has not been done on a real account yet. My own copy, with nearly the same code, runs there and signs in with GitHub. The commands of [step 2](cloudflare.md) and the removal commands were tried only with a stand-in for Cloudflare.
