@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runCommand } from "../src/actions.ts";
-import { CloudClient, parseSeed, readSeed, type Seed, sessionHealth } from "../src/session.ts";
+import { CloudClient, loadSession, parseSeed, readSeed, type Seed, sessionHealth } from "../src/session.ts";
 import {
   AuthError,
   b64,
@@ -19,7 +19,7 @@ import {
   unb64,
   utf8,
 } from "../src/xiaomi.ts";
-import { Clock, mcpDeps, resetDb } from "./helpers.ts";
+import { Clock, dbWith, mcpDeps, resetDb } from "./helpers.ts";
 
 const hex = (u: Uint8Array) => Array.from(u, (b) => b.toString(16).padStart(2, "0")).join(" ");
 
@@ -142,6 +142,17 @@ function stalling(match: (url: string) => boolean, fallback: FetchFn, opts: { bo
   return { fetchFn, stalled: () => stalled };
 }
 
+/** Runs `fn` once before the first request to an address with `part` in it, which then gets `answer`, if there is one. */
+function fetchWith(part: string, fallback: FetchFn, fn: () => Promise<unknown>, answer?: Response): FetchFn {
+  let done = false;
+  return async (input, init) => {
+    if (done || !String(input).includes(part)) return fallback(input, init);
+    done = true;
+    await fn();
+    return answer ?? fallback(input, init);
+  };
+}
+
 describe("cloud client", () => {
   beforeEach(resetDb);
 
@@ -211,6 +222,61 @@ describe("cloud client", () => {
     expect(again.hits).toHaveLength(1);
     expect(again.hits[0]!.cookie).toContain("serviceToken=st-new");
   });
+
+  it("never encrypts the saved login twice with the same start value", async () => {
+    const saved = async () => {
+      await resetDb();
+      await loadSession(env.DB, seed(), 1);
+      const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'session'").first<{ value: string }>();
+      return JSON.parse(row!.value) as { iv: string; ct: string };
+    };
+    const [a, b] = [await saved(), await saved()];
+    expect(unb64(a.iv)).toHaveLength(12);
+    expect(b.iv).not.toBe(a.iv);
+    expect(b.ct).not.toBe(a.ct);
+  });
+
+  it("does not open the saved login with the key of another login", async () => {
+    await loadSession(env.DB, seed(), 1);
+    const other = { ...SESSION, serviceToken: "st-other" };
+    // With the same key the saved one counts, not the one that the seed brings.
+    expect((await loadSession(env.DB, seed({ session: other }), 2)).session.serviceToken).toBe("st-old");
+    expect((await loadSession(env.DB, seed({ session: other, vaultKey: "another-key" }), 2)).session.serviceToken).toBe("st-other");
+  });
+
+  for (const [when, sql] of [
+    ["before this one looks", "SELECT value FROM settings WHERE key = 'renew'"],
+    ["after this one looked", "UPDATE settings SET value = ?, updated_ms = ? WHERE key = 'renew'"],
+  ] as const) {
+    it(`does not sign in a second time when another run takes the renewal just ${when}`, async () => {
+      const { fetchFn, hits } = fakeXiaomi(new Set(["st-new"]));
+      const client = (db: D1Database) => new CloudClient(db, seed(), { fetch: fetchFn, now: () => 5_000_000 });
+      await client(env.DB).prepare();
+      const other = () => client(env.DB).getProps([{ siid: 2, piid: 2 }]);
+      await expect(client(dbWith(sql, other)).getProps([{ siid: 2, piid: 2 }])).rejects.toThrow("Another request is renewing");
+      expect(hits.filter((h) => h.url.includes("serviceLogin"))).toHaveLength(1);
+    });
+  }
+
+  for (const [when, part, answer] of [
+    ["before this one tries to", "api.io.mi.com/app/", undefined],
+    ["while this one fails to", "serviceLogin", new Response("bad gateway", { status: 502 })],
+  ] as const) {
+    it(`does not fail when another run renews the login ${when}: that login is used`, async () => {
+      const { fetchFn, hits } = fakeXiaomi(new Set(["st-new"]));
+      const client = (f: FetchFn) => new CloudClient(env.DB, seed(), { fetch: f, now: () => 5_000_000 });
+      // The other run does not see that this one has begun to renew, as after a login that took too long.
+      const other = async () => {
+        await env.DB.prepare("DELETE FROM settings WHERE key = 'renew'").run();
+        await client(fetchFn).getProps([{ siid: 2, piid: 2 }]);
+      };
+      const values = await client(fetchWith(part, fetchFn, other, answer)).getProps([{ siid: 2, piid: 2 }]);
+      expect(values[0]!.value).toBe(9);
+      expect(hits.filter((h) => h.url.includes("serviceLogin"))).toHaveLength(1);
+      const renew = await env.DB.prepare("SELECT value FROM settings WHERE key = 'renew'").first<{ value: string }>();
+      expect(JSON.parse(renew!.value)).toMatchObject({ lastError: null, reloginRequired: false });
+    });
+  }
 
   it("asks for a new QR login when the passToken is refused, and does not retry in a loop", async () => {
     const { fetchFn, hits } = fakeXiaomi(new Set(), { passTokenOk: false });

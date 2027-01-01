@@ -77,6 +77,28 @@ export async function earlyInTheMinute(): Promise<void> {
   if (left < 5_000) await new Promise((r) => setTimeout(r, left + 50));
 }
 
+/** The database, and `fn` once just before the first statement with `sql` in its text (not in a batch): another run comes in between. */
+export function dbWith(sql: string, fn: () => Promise<unknown>): D1Database {
+  type Wrapped = { st: D1PreparedStatement };
+  let done = false;
+  const before = async (hit: boolean) => {
+    if (!hit || done) return;
+    done = true;
+    await fn();
+  };
+  const wrap = (st: D1PreparedStatement, hit: boolean): unknown => ({
+    st,
+    bind: (...args: unknown[]) => wrap(st.bind(...args), hit),
+    first: async () => (await before(hit), st.first()),
+    run: async () => (await before(hit), st.run()),
+    all: async () => (await before(hit), st.all()),
+  });
+  return {
+    prepare: (text: string) => wrap(env.DB.prepare(text), text.includes(sql)),
+    batch: (list: Wrapped[]) => env.DB.batch(list.map((x) => x.st)),
+  } as unknown as D1Database;
+}
+
 /** Runs a cron tick every 5 minutes from the clock's time up to and including `untilMs`. */
 export async function ticksUntil(robot: MiotClient | null, clock: Clock, untilMs: number, over: Partial<TickDeps> = {}): Promise<void> {
   while (clock.t <= untilMs) {

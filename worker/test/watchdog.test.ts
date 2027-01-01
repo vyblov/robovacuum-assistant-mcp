@@ -5,7 +5,7 @@ import { getSetting, putSetting } from "../src/store.ts";
 import { homeZone, localToUtc } from "../src/time.ts";
 import { parseFaultIds } from "../src/vacuum.ts";
 import { lastPlaceIsDock, runTick } from "../src/watchdog.ts";
-import { Clock, callTool, events, FakeRobot, mcpDeps, resetDb, TZ, tickDeps, ticksUntil } from "./helpers.ts";
+import { Clock, callTool, dbWith, events, FakeRobot, mcpDeps, resetDb, TZ, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, Kyiv is UTC+2. The owner's wet clean is scheduled at 10:00 local.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);
@@ -369,6 +369,16 @@ describe("watchdog", () => {
     clock.advance(5 * MIN);
     expect((await tick()).acted).toBe(true);
     expect((await slot())!.outcome).toBe("dry_started");
+  });
+
+  it("starts nothing for a slot that another run takes just before this one would", async () => {
+    await schedule();
+    robot.faults = [210030];
+    await history();
+    const other = () => env.DB.prepare("INSERT INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES ('2026-12-12T10:00', ?, 'starting', NULL, ?)").bind(AT_10, clock.t).run();
+    expect((await runTick(dbWith("INSERT OR IGNORE INTO slots", other), tickDeps(robot, clock))).acted).toBe(false);
+    expect(robot.log).toEqual([]);
+    expect((await slot())!.outcome).toBe("starting");
   });
 
   it("starts the dry clean when the refused scheduled job sits paused at the dock without water", async () => {
@@ -784,6 +794,16 @@ describe("watchdog", () => {
     await ticksUntil(robot, clock, AT_10 + 5 * MIN);
     expect((await tick()).acted).toBe(false);
     expect(robot.log).toEqual([]);
+  });
+
+  it("does not forget what it saw of the robot before 3 days are over", async () => {
+    const DAYS_3 = 3 * 24 * 60 * MIN;
+    const seen = (at: number) => env.DB.prepare("INSERT INTO observations (at_ms, status) VALUES (?, 9)").bind(at).run();
+    await seen(clock.t - DAYS_3 - MIN);
+    await seen(clock.t - DAYS_3 + MIN);
+    await tick();
+    const { results } = await env.DB.prepare("SELECT at_ms FROM observations ORDER BY at_ms").all<{ at_ms: number }>();
+    expect(results.map((r) => r.at_ms)).toEqual([clock.t - DAYS_3 + MIN, clock.t]);
   });
 
   it("does not resume a job the owner paused on the floor before the slot", async () => {

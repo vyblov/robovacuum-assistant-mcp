@@ -3,10 +3,10 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Command, runCommand, saveAutoDry, startCleaning } from "../src/actions.ts";
 import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
-import { forgetRobot, getSetting, putSetting, startWaits } from "../src/store.ts";
+import { claimStart, forgetRobot, getSetting, putSetting, releaseStart, startWaits, whyCancelled } from "../src/store.ts";
 import { FLOOR } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
-import { callTool, Clock, events, FakeRobot, hookedDb, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
+import { callTool, Clock, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, 10:00 in Kyiv: the scheduled wet clean.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);
@@ -235,6 +235,21 @@ describe("a stop while a start is being checked", () => {
     const r = await start({ mode: "dry", rooms: ["id 5"] });
     expect(r.result).toBe("cancelled");
     expect(robot.log.filter((l) => !l.startsWith("call "))).toEqual(["action 2.2 []"]); // the mode is not touched either
+  });
+
+  it("while the settings are still being read: the carpet settings are not changed after it", async () => {
+    let stopped = false;
+    const getProps = robot.getProps.bind(robot);
+    robot.getProps = async (props) => {
+      const answer = await getProps(props);
+      if (!stopped && props.some((p) => p.siid === 2 && p.piid === 4)) {
+        stopped = true;
+        await command();
+      }
+      return answer;
+    };
+    expect((await start({ mode: "dry", carpets: "avoid" })).result).toBe("cancelled");
+    expect(robot.log).toEqual(["action 2.2 []"]);
   });
 
   it("at every moment of a start: no start command follows it", async () => {
@@ -1368,6 +1383,14 @@ describe("one start at a time", () => {
     expect(robot.status).toBe(4); // the new start is followed up
   });
 
+  it("a start that took too long does not end the next one when it finishes at last", async () => {
+    expect(await claimStart(env.DB, { id: "slow", untilMs: 1000 }, 0)).toBe(true);
+    expect(await claimStart(env.DB, { id: "next", untilMs: 9000 }, 2000)).toBe(true);
+    await releaseStart(env.DB, "slow");
+    expect(await whyCancelled(env.DB, "next")).toBeNull();
+    expect(await claimStart(env.DB, { id: "third", untilMs: 9000 }, 3000)).toBe(false);
+  });
+
   it("the cron does not repeat an older start once a newer one waits", async () => {
     const old = { req: { mode: 3 }, requestedMs: clock.t - 5 * MIN, attempts: 0, label: "wet", mark: null };
     await putSetting(env.DB, "pending_start", old, clock.t);
@@ -1486,6 +1509,21 @@ describe("one start at a time", () => {
     };
     await tick();
     expect(await getSetting(env.DB, "pending_restore")).toMatchObject({ mode: 3, setMode: 1 });
+    robot.finish();
+    clock.advance(5 * MIN);
+    await ticksUntil(robot, clock, clock.t + 60 * MIN);
+    expect(robot.mode).toBe(3);
+  });
+
+  it("the cron does not put the mode back over a clean in another mode that began just before it", async () => {
+    await start({ mode: "dry" });
+    await ticksUntil(robot, clock, clock.t + 5 * MIN);
+    robot.finish();
+    clock.advance(5 * MIN);
+    // The cron has read what there is to put back, and that the robot is free; then the owner's next clean starts.
+    const next = async () => expect((await start({ mode: "mop_only" })).result).toBe("started");
+    await runTick(dbWith("VALUES ('start_in_progress'", next), tickDeps(robot, clock));
+    expect(robot.mode).toBe(2);
     robot.finish();
     clock.advance(5 * MIN);
     await ticksUntil(robot, clock, clock.t + 60 * MIN);
