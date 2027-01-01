@@ -13,7 +13,7 @@ import { readRooms } from "./vacuum.ts";
 
 export type Room = { id: number; name: string | null; map_name: string | null; alias: string | null };
 
-type RoomCache = {
+export type RoomCache = {
   /** When names were last refreshed; set back after a failed read so the next try comes after RETRY_MS. */
   fetchedMs: number;
   /** When the map was last read successfully (0 = never). */
@@ -23,8 +23,8 @@ type RoomCache = {
   rooms: { id: number; name: string | null; own?: string }[];
   mapError: string | null;
 };
-type Aliases = { mapUid: string | null; names: Record<string, string> };
-type MapAttempt = { atMs: number; mapUid: string | null };
+export type Aliases = { mapUid: string | null; names: Record<string, string> };
+export type MapAttempt = { atMs: number; mapUid: string | null };
 
 const CACHE_MS = 24 * 3_600_000;
 /** After a failed map read, try again this soon. */
@@ -33,12 +33,12 @@ const RETRY_MS = 15 * 60_000;
 const INTERRUPTED_BACKOFF_MS = 3_600_000;
 
 export async function getAliases(db: D1Database): Promise<Aliases> {
-  return (await getSetting<Aliases>(db, "room_aliases")) ?? { mapUid: null, names: {} };
+  return (await getSetting(db, "room_aliases")) ?? { mapUid: null, names: {} };
 }
 
 /** The rooms as they were last read, for showing where an offline robot stands. Never for starting a clean. */
 export async function lastRooms(db: D1Database): Promise<{ id: number; name: string | null }[]> {
-  const cache = await getSetting<RoomCache>(db, "rooms");
+  const cache = await getSetting(db, "rooms");
   const aliases = await getAliases(db);
   const own = aliases.mapUid === null || aliases.mapUid === cache?.mapUid ? aliases.names : {};
   return (cache?.rooms ?? []).map((r) => ({ id: r.id, name: own[String(r.id)] ?? r.name }));
@@ -69,7 +69,7 @@ const UNKNOWN_NAME_REREAD_MS = 10 * 60_000;
 /** Rooms with their names. Reads the room ids every time; refreshes names from the map when needed. */
 export async function listRooms(db: D1Database, client: MiotClient, now: number, opts: ListOptions = {}): Promise<RoomList> {
   const robot = await readRooms(client); // throws when the robot cannot be read: the cache is never touched then
-  let cache = await getSetting<RoomCache>(db, "rooms");
+  let cache = await getSetting(db, "rooms");
   if (robot.rooms.length === 0) {
     return { rooms: [], mapUid: robot.mapUid, note: "The robot reported no rooms (maybe the map is not saved in Mi Home yet).", mapRead: false };
   }
@@ -83,14 +83,14 @@ export async function listRooms(db: D1Database, client: MiotClient, now: number,
     stale = now - (cache.okMs ?? 0) > UNKNOWN_NAME_REREAD_MS && (!cache.mapError || old);
   }
   if (stale) {
-    const attempt = await getSetting<MapAttempt>(db, "rooms_map_attempt");
+    const attempt = await getSetting(db, "rooms_map_attempt");
     const interrupted = !!attempt && now - attempt.atMs < INTERRUPTED_BACKOFF_MS && attempt.mapUid === robot.mapUid && (!cache || cache.fetchedMs < attempt.atMs);
     let mapNames = new Map<number, string>();
     let mapError: string | null = null;
     if (interrupted && !opts.refresh) {
       mapError = "the previous reading of the map was cut off; the program will try again later.";
     } else {
-      await putSetting(db, "rooms_map_attempt", { atMs: now, mapUid: robot.mapUid } satisfies MapAttempt, now);
+      await putSetting(db, "rooms_map_attempt", { atMs: now, mapUid: robot.mapUid }, now);
       try {
         mapNames = await fetchMapRoomNames(client, robot.rooms.map((r) => r.id));
       } catch (e) {
@@ -130,7 +130,7 @@ export async function listRooms(db: D1Database, client: MiotClient, now: number,
 }
 
 export async function setAlias(db: D1Database, mapUid: string | null, id: number, name: string | null, now: number): Promise<void> {
-  await changeSetting<Aliases>(db, "room_aliases", now, (row) => {
+  await changeSetting(db, "room_aliases", now, (row) => {
     const names = row?.value.mapUid === mapUid ? { ...row.value.names } : {};
     if (name) names[String(id)] = name;
     else delete names[String(id)];

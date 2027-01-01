@@ -672,9 +672,10 @@ describe("another robot after a new login", () => {
   });
   const client = (over: Partial<Seed>) => new CloudClient(env.DB, seed(over), { fetch: () => Promise.reject(new Error("no network")), now: () => NOW });
 
+  const FROM_ROBOT = ["pending_start", "pending_restore", "rooms", "room_aliases", "robot_schedule_raw"] as const;
   async function leaveState(): Promise<void> {
     await client({}).prepare();
-    for (const key of ["pending_start", "pending_restore", "rooms", "room_aliases", "robot_schedule_raw"]) await putSetting(env.DB, key, { x: 1 }, NOW);
+    for (const key of FROM_ROBOT) await putSetting(env.DB, key, { x: 1 } as never, NOW);
     await putSetting(env.DB, "config", { times: ["10:00"] }, NOW - MIN);
     await addObservation(env.DB, { at_ms: NOW, status: 9, faults: [], mode: 1, battery: 90, area: 1, clean_s: 1, dnd: false });
   }
@@ -683,13 +684,13 @@ describe("another robot after a new login", () => {
   it("nothing left from the old robot reaches the new one", async () => {
     await leaveState();
     await client({ issuedAt: 2000, did: "222" }).prepare();
-    for (const key of ["pending_start", "pending_restore", "rooms", "room_aliases", "robot_schedule_raw"]) expect(await getSetting(env.DB, key), key).toBeNull();
+    for (const key of FROM_ROBOT) expect(await getSetting(env.DB, key), key).toBeNull();
     expect(await observations()).toBe(0);
     expect(await getSetting(env.DB, "robot_schedule_changed_ms")).toBe(NOW); // the automation waits for a confirmation
-    expect((await getSetting<{ times: string[] }>(env.DB, "config"))!.times).toEqual(["10:00"]);
+    expect((await getSetting(env.DB, "config"))!.times).toEqual(["10:00"]);
     expect((await events()).some((e) => e.kind === "robot_changed")).toBe(true);
     // The Worker version with the old secret, still running for a moment, touches neither the robot nor the state.
-    const p = { req: { mode: 1 }, requestedMs: NOW - 5 * MIN, attempts: 0, label: "x", mark: null };
+    const p = { req: { mode: 1 as const }, requestedMs: NOW - 5 * MIN, attempts: 0, label: "x", mark: null };
     await putSetting(env.DB, "pending_start", p, NOW);
     await expect(client({}).prepare()).rejects.toThrow("with another robot");
     expect((await runTick(env.DB, tickDeps(client({}), clock))).ok).toBe(false);
@@ -702,7 +703,7 @@ describe("another robot after a new login", () => {
     await leaveState();
     await dropDid();
     await client({}).prepare();
-    expect((await getSetting<{ did: string }>(env.DB, "session"))!.did).toBe("111");
+    expect((await getSetting(env.DB, "session"))!.did).toBe("111");
     expect(await getSetting(env.DB, "pending_restore")).toEqual({ x: 1 });
     await dropDid();
     await client({ issuedAt: 2000, did: "222" }).prepare();

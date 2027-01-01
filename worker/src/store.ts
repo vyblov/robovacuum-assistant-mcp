@@ -1,4 +1,9 @@
 // D1 storage: settings (JSON by key), events, per-tick observations and decided schedule slots.
+import type { MapFile } from "./map.ts";
+import type { Aliases, MapAttempt, RoomCache } from "./rooms.ts";
+import type { AutoDryConfig } from "./schedule.ts";
+import type { RenewState, StoredSession } from "./session.ts";
+import type { CloudErrorNote, PendingRestore, PendingStart } from "./watchdog.ts";
 
 /**
  * The start a request or a cron run is sending and checking right now. Deleting the row cancels it (cancelStart).
@@ -18,6 +23,40 @@ export type Halt = { id: string | null; command: HaltCommand; starting: number; 
 
 /** So long the program looks at the robot after such a command. */
 export const HALT_LOOK_MS = 15_000;
+
+/**
+ * Everything in the table settings: the keys, and what each one holds. What changes alone has a key of its own, so one statement
+ * can write it and nothing has to be read before. A row of an older version may lack fields that came later. The statements
+ * below and in session.ts that name a key in their text are not checked against this list.
+ */
+export type Saved = {
+  // The automation, set by the owner. Older versions saved waterCodes too (configOf).
+  config: Partial<AutoDryConfig>;
+  // The start that is on its way, and the one that waits to be confirmed or sent again. A stop deletes both.
+  start_in_progress: StartInProgress;
+  pending_start: PendingStart;
+  halt: Halt;
+  // What a clean changed on the robot and the cron puts back.
+  pending_restore: PendingRestore;
+  // Times of what speaks against a dry clean (slot.ts). They stay, and are compared with the time of the scheduled clean.
+  last_stop_ms: number;
+  hand_stop_ms: number;
+  odd_seen_ms: number;
+  robot_schedule_changed_ms: number;
+  // What the cron saw last, so that it notices a change.
+  robot_schedule_raw: string;
+  robot_schedule_read_ms: number;
+  last_faults: number[];
+  cloud_error: CloudErrorNote;
+  // The rooms, the names that the owner gave them, and the file with the map.
+  rooms: RoomCache;
+  rooms_map_attempt: MapAttempt;
+  room_aliases: Aliases;
+  map_file: MapFile;
+  // The Xiaomi login, encrypted, and when it was renewed.
+  session: StoredSession;
+  renew: RenewState;
+};
 
 export type EventRow = { id: number; at_ms: number; kind: string; message: string; data: string | null };
 export type Observation = {
@@ -44,22 +83,22 @@ const OBSERVATIONS_KEEP_MS = 3 * 86_400_000;
 const SLOTS_KEEP_MS = 30 * 86_400_000;
 
 /** A setting and when it was last written, or null. */
-export async function getSettingRow<T>(db: D1Database, key: string): Promise<{ value: T; updatedMs: number } | null> {
+export async function getSettingRow<K extends keyof Saved>(db: D1Database, key: K): Promise<{ value: Saved[K]; updatedMs: number } | null> {
   const row = await db.prepare("SELECT value, updated_ms FROM settings WHERE key = ?").bind(key).first<{ value: string; updated_ms: number }>();
-  return row ? { value: JSON.parse(row.value) as T, updatedMs: row.updated_ms } : null;
+  return row ? { value: JSON.parse(row.value) as Saved[K], updatedMs: row.updated_ms } : null;
 }
 
-export async function getSetting<T>(db: D1Database, key: string): Promise<T | null> {
-  return (await getSettingRow<T>(db, key))?.value ?? null;
+export async function getSetting<K extends keyof Saved>(db: D1Database, key: K): Promise<Saved[K] | null> {
+  return (await getSettingRow(db, key))?.value ?? null;
 }
 
 /** Several settings read in one statement; one that was never saved is missing. */
-export async function getSettings<T extends object>(db: D1Database, ...keys: (keyof T & string)[]): Promise<Partial<T>> {
+export async function getSettings<K extends keyof Saved>(db: D1Database, ...keys: K[]): Promise<Partial<Pick<Saved, K>>> {
   const { results } = await db.prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).bind(...keys).all<{ key: string; value: string }>();
-  return Object.fromEntries(results.map((r) => [r.key, JSON.parse(r.value)])) as Partial<T>;
+  return Object.fromEntries(results.map((r) => [r.key, JSON.parse(r.value)])) as Partial<Pick<Saved, K>>;
 }
 
-const settingWrite = (db: D1Database, key: string, value: unknown, now: number) =>
+const settingWrite = <K extends keyof Saved>(db: D1Database, key: K, value: Saved[K], now: number) =>
   db
     .prepare(
       "INSERT INTO settings (key, value, updated_ms) VALUES (?, ?, ?) " +
@@ -67,7 +106,7 @@ const settingWrite = (db: D1Database, key: string, value: unknown, now: number) 
     )
     .bind(key, JSON.stringify(value), now);
 
-export async function putSetting(db: D1Database, key: string, value: unknown, now: number): Promise<void> {
+export async function putSetting<K extends keyof Saved>(db: D1Database, key: K, value: Saved[K], now: number): Promise<void> {
   await settingWrite(db, key, value, now).run();
 }
 
@@ -75,10 +114,10 @@ export async function putSetting(db: D1Database, key: string, value: unknown, no
  * Changes a setting that is made of several parts without losing a part that another request saves at the same moment: it is
  * written only while the row is still the one that was read, else read and changed again. So `change` may run more than once.
  */
-export async function changeSetting<T>(db: D1Database, key: string, now: number, change: (row: { value: T; updatedMs: number } | null) => T): Promise<void> {
+export async function changeSetting<K extends keyof Saved>(db: D1Database, key: K, now: number, change: (row: { value: Saved[K]; updatedMs: number } | null) => Saved[K]): Promise<void> {
   for (let tries = 0; tries < 10; tries++) {
     const row = await db.prepare("SELECT value, updated_ms FROM settings WHERE key = ?").bind(key).first<{ value: string; updated_ms: number }>();
-    const value = JSON.stringify(change(row && { value: JSON.parse(row.value) as T, updatedMs: row.updated_ms }));
+    const value = JSON.stringify(change(row && { value: JSON.parse(row.value) as Saved[K], updatedMs: row.updated_ms }));
     const res = await (row
       ? db.prepare("UPDATE settings SET value = ?, updated_ms = ? WHERE key = ? AND value = ?").bind(value, now, key, row.value)
       : db.prepare("INSERT OR IGNORE INTO settings (key, value, updated_ms) VALUES (?, ?, ?)").bind(key, value, now)
@@ -88,7 +127,7 @@ export async function changeSetting<T>(db: D1Database, key: string, now: number,
   throw new Error("Nothing was saved, because other changes came at the same moment. Try again.");
 }
 
-export async function deleteSetting(db: D1Database, key: string): Promise<void> {
+export async function deleteSetting(db: D1Database, key: keyof Saved): Promise<void> {
   await db.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
 }
 
@@ -234,7 +273,7 @@ export async function whyCancelled(db: D1Database, id: string, slotMs?: number):
 }
 
 /** Writes the setting (or deletes it, for null), unless a stop ended the claim `id`: nothing changes then. */
-export async function putClaimed(db: D1Database, id: string, key: "pending_start" | "pending_restore" | "halt", value: unknown, now: number): Promise<void> {
+export async function putClaimed<K extends "pending_start" | "pending_restore" | "halt">(db: D1Database, id: string, key: K, value: Saved[K] | null, now: number): Promise<void> {
   if (value === null) {
     await db.prepare(`DELETE FROM settings WHERE key = ? AND ${MINE}`).bind(key, id).run();
     return;
@@ -330,7 +369,7 @@ export async function startWaits(db: D1Database, now: number): Promise<boolean> 
 // ---- another robot ----
 
 /** Everything in the settings that belongs to one robot; the automation's own settings stay. */
-const ROBOT_SETTINGS = ["start_in_progress", "halt", "pending_start", "pending_restore", "last_faults", "rooms", "rooms_map_attempt", "room_aliases", "robot_schedule_raw", "robot_schedule_read_ms", "odd_seen_ms", "last_stop_ms", "hand_stop_ms"];
+const ROBOT_SETTINGS: (keyof Saved)[] = ["start_in_progress", "halt", "pending_start", "pending_restore", "last_faults", "rooms", "rooms_map_attempt", "room_aliases", "robot_schedule_raw", "robot_schedule_read_ms", "odd_seen_ms", "last_stop_ms", "hand_stop_ms"];
 
 /**
  * A new login picked another robot: what was read from or left to do on the old one must not reach the

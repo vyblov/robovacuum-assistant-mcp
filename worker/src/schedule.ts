@@ -61,7 +61,7 @@ function configOf(row: { value: Partial<AutoDryConfig>; updatedMs: number } | nu
 }
 
 export async function getConfig(db: D1Database): Promise<AutoDryConfig> {
-  return configOf(await getSettingRow<Partial<AutoDryConfig>>(db, "config"));
+  return configOf(await getSettingRow(db, "config"));
 }
 
 /**
@@ -69,7 +69,7 @@ export async function getConfig(db: D1Database): Promise<AutoDryConfig> {
  * times, else null. The times here may be out of date then: the automation starts nothing.
  */
 export async function unconfirmedChangeMs(db: D1Database, config: AutoDryConfig): Promise<number | null> {
-  const changed = await getSetting<number>(db, "robot_schedule_changed_ms");
+  const changed = await getSetting(db, "robot_schedule_changed_ms");
   return changed !== null && changed > config.timesConfirmedMs ? changed : null;
 }
 
@@ -77,7 +77,7 @@ export async function unconfirmedChangeMs(db: D1Database, config: AutoDryConfig)
 export async function changeConfig(db: D1Database, now: number, change: (before: AutoDryConfig) => AutoDryConfig): Promise<{ before: AutoDryConfig; config: AutoDryConfig }> {
   let before = DEFAULT_CONFIG;
   let config = DEFAULT_CONFIG;
-  await changeSetting<Partial<AutoDryConfig>>(db, "config", now, (row) => {
+  await changeSetting(db, "config", now, (row) => {
     before = configOf(row);
     config = change(before);
     return { ...config, waterCodes: undefined }; // not stored, see configOf

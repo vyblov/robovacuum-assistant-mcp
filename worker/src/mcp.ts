@@ -24,7 +24,6 @@ import { type MiotClient, sessionHealth } from "./session.ts";
 import { getSetting, recentEvents, recentSlots } from "./store.ts";
 import { formatLocal, type HomeZone, homeZone, timeZoneText } from "./time.ts";
 import { CONSUMABLE_IDS, CONSUMABLES, describeState, missingFunctions, readConsumables, readRooms, readState, SUCTION_TEXT } from "./vacuum.ts";
-import type { PendingStart } from "./watchdog.ts";
 
 export type { Deps };
 type Env = Cloudflare.Env;
@@ -147,7 +146,7 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
           }
         }
         const profile = deps.client ? profileOf(deps.client.model) : null;
-        const pendingStart = await getSetting<PendingStart>(env.DB, "pending_start");
+        const pendingStart = await getSetting(env.DB, "pending_start");
         const events = await recentEvents(env.DB, 8);
         const config = await getConfig(env.DB);
         return {

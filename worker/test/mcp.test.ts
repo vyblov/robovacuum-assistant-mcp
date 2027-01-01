@@ -524,7 +524,7 @@ describe("MCP tools", () => {
   it("start_cleaning and vacuum_command have no fields that are for the panel only", async () => {
     const { data } = await callTool("start_cleaning", { mode: "dry" }, mcpDeps(robot, clock));
     for (const key of ["wrongMode", "stoppedByHand", "gone"]) expect(data).not.toHaveProperty(key);
-    await putSetting(env.DB, "pending_start", { label: "x" }, 1);
+    await putSetting(env.DB, "pending_start", { label: "x" } as never, 1);
     robot.ignoreHalts = 9;
     const stop = (await callTool("vacuum_command", { command: "stop" }, mcpDeps(robot, clock))).data;
     expect(Object.keys(stop)).toEqual(["ok", "obeyed", "detail"]);

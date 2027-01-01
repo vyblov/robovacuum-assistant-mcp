@@ -22,7 +22,7 @@ const command = (c: string) => callTool("vacuum_command", { command: c }, mcpDep
 const tick = () => runTick(env.DB, tickDeps(robot, clock));
 const actions = () => robot.log.filter((l) => l.startsWith("action"));
 const writes = () => robot.log.filter((l) => l.startsWith("set"));
-const pendingRestore = () => getSetting<PendingRestore>(env.DB, "pending_restore");
+const pendingRestore = () => getSetting(env.DB, "pending_restore");
 const kinds = async () => (await events()).map((e) => e.kind);
 const carpets = () => [robot.carpetAvoidance, robot.carpetMethod];
 /** The clean ends on the dock, and the cron looks at it. */

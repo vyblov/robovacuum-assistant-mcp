@@ -1417,7 +1417,7 @@ describe("one start at a time", () => {
   });
 
   it("the cron does not repeat an older start once a newer one waits", async () => {
-    const old = { req: { mode: 3 }, requestedMs: clock.t - 5 * MIN, attempts: 0, label: "wet", mark: null };
+    const old = { req: { mode: 3 as const }, requestedMs: clock.t - 5 * MIN, attempts: 0, label: "wet", mark: null };
     await putSetting(env.DB, "pending_start", old, clock.t);
     // Between the tick's look at the saved start and its claim the owner stops, starts again, and that start is saved.
     let armed = true;

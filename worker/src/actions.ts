@@ -23,7 +23,7 @@ import {
   type SimpleCommand,
   simpleCommand,
 } from "./vacuum.ts";
-import { changedSettings, lastPlaceIsDock, type PendingRestore, restoreText, startAndRemember } from "./watchdog.ts";
+import { changedSettings, lastPlaceIsDock, restoreText, startAndRemember } from "./watchdog.ts";
 
 export type Deps = {
   client: MiotClient | null;
@@ -76,7 +76,7 @@ function parseDays(days: string[]): number[] {
 }
 
 /** What the Worker will put back after the clean, in words. */
-export const describeRestore = async (db: D1Database) => restoreText(changedSettings(await getSetting<PendingRestore>(db, "pending_restore")));
+export const describeRestore = async (db: D1Database) => restoreText(changedSettings(await getSetting(db, "pending_restore")));
 
 export function roomLabel(r: Room): string {
   return r.name ? `${r.name} (id ${r.id})` : `id ${r.id} without a name`;

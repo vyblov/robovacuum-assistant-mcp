@@ -252,14 +252,14 @@ export function mapPicture(json: string, robotIds: number[], strict = false): Ma
 }
 
 /** Where the file was when the robot last answered. The map itself is never stored by the Worker. */
-type MapFile = { did: string; objName: string };
+export type MapFile = { did: string; objName: string };
 
 /**
  * The current map for the panel. `live` false: the robot is offline, this is the last map it sent, with the
  * rooms `lastIds`; no clean may be started from it.
  */
 export async function fetchMapView(db: D1Database, client: MiotClient, now: number, lastIds: number[] = []): Promise<MapPicture & { live: boolean; mapUid: string | null; atMs: number | null }> {
-  const saved = await getSetting<MapFile>(db, "map_file");
+  const saved = await getSetting(db, "map_file");
   let objName: string | null;
   let live = true;
   let list: Awaited<ReturnType<typeof readRooms>> = { rooms: [], mapUid: null };
@@ -267,7 +267,7 @@ export async function fetchMapView(db: D1Database, client: MiotClient, now: numb
     list = await readRooms(client);
     objName = await readMapObjectName(client);
     if (!objName) throw new Error(NO_OBJECT);
-    if (saved?.did !== client.did || saved.objName !== objName) await putSetting(db, "map_file", { did: client.did, objName } satisfies MapFile, now);
+    if (saved?.did !== client.did || saved.objName !== objName) await putSetting(db, "map_file", { did: client.did, objName }, now);
   } catch (e) {
     if (!(e instanceof OfflineError) || saved?.did !== client.did) throw e;
     objName = saved.objName;

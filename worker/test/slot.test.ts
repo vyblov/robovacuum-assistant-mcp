@@ -114,7 +114,7 @@ describe("what the facts mean", () => {
     ["a stop by hand in the scheduled minute", but({ saved: { hand_stop_ms: AT } }), { stop: "hand" }],
     ["both", but({ saved: { last_stop_ms: AT, hand_stop_ms: AT + MIN } }), { stop: "command" }],
     ["a start that is being checked", but({ saved: { start_in_progress: { id: "a", untilMs: still.now + 1 } } }), { otherStart: true }],
-    ["a start that waits to be confirmed", but({ saved: { pending_start: {} } }), { otherStart: true }],
+    ["a start that waits to be confirmed", but({ saved: { pending_start: {} as never } }), { otherStart: true }],
     ["one whose time is over", but({ saved: { start_in_progress: { id: "a", untilMs: still.now } } }), { otherStart: false }],
     ["an unknown state since the scheduled time", but({ observations: [seen(-1, 9), seen(4, 128), seen(9, 9)] }), { watched: "odd" }],
     ["one and a gap", but({ ...gap, saved: { odd_seen_ms: AT + MIN } }), { watched: "odd" }],
