@@ -1,5 +1,7 @@
 // npm run lint: finds what the compiler does not see, above all a forgotten `await`, after which the program
 // would go on before the robot or the database has answered. How the code is laid out is not checked.
+// Not found: a promise that is compared with null or put into an answer without a type, and one in the scripts of
+// the page, which have no types.
 import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
@@ -25,6 +27,9 @@ export default defineConfig(
       // Also finds a promise inside a text: `${f()}` without `await`. A URL may stand in one; the rule has to be told,
       // because its type comes from worker-configuration.d.ts here.
       "@typescript-eslint/restrict-template-expressions": ["error", { allow: [{ from: "file", name: ["URL", "URLSearchParams"] }] }],
+      // A promise always counts as "yes": this finds one in a condition, also when the value is a promise only sometimes.
+      // Text, numbers and values that may be missing can stand in a condition here.
+      "@typescript-eslint/strict-boolean-expressions": ["error", { allowNullableBoolean: true, allowNullableString: true, allowNullableNumber: true, allowAny: true }],
       // Off: a function without `await` is async here because its caller expects a promise.
       "@typescript-eslint/require-await": "off",
       // Off: values from outside (Xiaomi's answers, fields of a form) have no known type and are turned into text on purpose.

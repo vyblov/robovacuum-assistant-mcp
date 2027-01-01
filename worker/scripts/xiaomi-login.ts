@@ -270,7 +270,7 @@ async function main() {
   if (all.length) console.log("Devices (* = a robot this program supports):");
   for (const d of all) console.log(`  ${profileOf(d.model) ? "*" : " "} ${d.name} | ${d.model} | did ${d.did} | ${d.region}${d.isOnline === false ? " | offline" : ""}`);
   const silent = `These servers did not answer: ${failed.join(", ")}.`;
-  if (failed.length && !all.some((d) => (didArg ? d.did === didArg : profileOf(d.model)))) {
+  if (failed.length && !all.some((d) => (didArg ? d.did === didArg : profileOf(d.model) !== null))) {
     throw new Error(`${silent} The robot is not on the others, so it may be there. Run the script again.`);
   }
   const vacuum = pickVacuum(all);

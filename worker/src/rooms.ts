@@ -76,7 +76,7 @@ export async function listRooms(db: D1Database, client: MiotClient, now: number,
   const sameMap = !!cache && cache.mapUid === robot.mapUid;
   const sameIds = sameMap && robot.rooms.every((r) => cache!.rooms.some((c) => c.id === r.id)) && cache!.rooms.length === robot.rooms.length;
   const old = !!cache && now - cache.fetchedMs > CACHE_MS;
-  const renamed = new Set(sameMap ? cache!.rooms.filter((c) => c.own !== undefined && robot.rooms.some((r) => r.id === c.id && r.name && r.name !== c.own)).map((c) => c.id) : []);
+  const renamed = new Set(sameMap ? cache!.rooms.filter((c) => c.own !== undefined && robot.rooms.some((r) => r.id === c.id && !!r.name && r.name !== c.own)).map((c) => c.id) : []);
   let stale = !cache || opts.refresh || !sameIds || renamed.size > 0 || (old && !opts.preferCache);
   if (!stale && opts.retryUnknown && cache) {
     // After a failed read `old` turns true only once RETRY_MS has passed.

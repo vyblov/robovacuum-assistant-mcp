@@ -208,7 +208,7 @@ const AUTH_MESSAGE = /auth err|invalid signature|SERVICETOKEN_EXPIRED/i;
 
 export type CallOptions = { fetch?: FetchFn; now?: () => number; random8?: () => Uint8Array; timeoutMs?: number };
 
-/** What every answer of the cloud has. What is in `result` depends on the call: whoever reads it says what it expects. */
+/** What an answer of the cloud can have. What is in `result` depends on the call: whoever reads it says what it expects. */
 export type CloudAnswer = { code?: number; message?: string; result?: unknown };
 
 /** One signed API call. Throws AuthError when the credentials are rejected. */

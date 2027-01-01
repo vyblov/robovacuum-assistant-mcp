@@ -58,7 +58,7 @@ export function commandText(script: string, args: string[] = []): string {
 export function readLogin(dir: string): LoginFile | null {
   if (!existsSync(loginFile(dir))) return null;
   try {
-    const j = JSON.parse(readFileSync(loginFile(dir), "utf8")) as LoginFile;
+    const j = JSON.parse(readFileSync(loginFile(dir), "utf8")) as LoginFile | null;
     return j && typeof j === "object" ? j : null;
   } catch {
     return null;
