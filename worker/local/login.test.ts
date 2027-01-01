@@ -71,6 +71,8 @@ test("leads through the login in English, keeps only the login, and ends with a 
   assert.equal(r.code, 0, r.text);
   for (const line of [
     /\nScan it with Mi Home: .* Then confirm the sign-in on the phone\.\n/,
+    // No command interpreter in between: the path goes as it is to the program that opens the picture.
+    process.platform === "win32" ? /\[started as written: explorer\.exe "xiaomi-login-qr\.png"\]\n/ : /\[started: (open|xdg-open) xiaomi-login-qr\.png\]\n/,
     /\nWaiting for the scan done\.\n/,
     /\nRobot "Upstairs": state 9, battery 100%, server de\.\n/,
     /\nSaved: /,

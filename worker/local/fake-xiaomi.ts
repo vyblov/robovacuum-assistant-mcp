@@ -52,8 +52,8 @@ const wait = globalThis.setTimeout;
 /** Only the wait between two looks whether the code was scanned. */
 globalThis.setTimeout = ((f: () => void, ms: number) => wait(f, ms === 3000 ? 5 : ms)) as typeof setTimeout;
 
-childProcess.spawn = ((command: string, args: string[]) => {
-  console.log(`[started: ${path(command)} ${args.map(path).join(" ")}]`);
+childProcess.spawn = ((command: string, args: string[], options?: { windowsVerbatimArguments?: boolean }) => {
+  console.log(`[started${options?.windowsVerbatimArguments ? " as written" : ""}: ${path(command)} ${args.map(path).join(" ")}]`);
   const given = (text: string) => {
     const login = JSON.parse(text) as { did: string };
     console.log(`[given: did ${login.did}, with ${Object.keys(login).join(" ")}]`);
@@ -64,7 +64,7 @@ childProcess.spawn = ((command: string, args: string[]) => {
 }) as unknown as typeof childProcess.spawn;
 syncBuiltinESMExports();
 
-/** Only the file's name: the folders differ. */
+/** Only the file's name: the folders differ. Quotes around a path stay. */
 function path(s: string): string {
-  return s.split(/[\\/]/).pop() || s;
+  return s.replace(/^("?)(?:[A-Za-z]:)?[\\/].*[\\/]/, "$1");
 }
