@@ -1,4 +1,4 @@
-// Builds src/models.generated.ts and the model table in ../README.md from the public MIoT specifications.
+// Builds src/models.generated.ts and the model table in ../docs/models.md from the public MIoT specifications.
 //
 //   npm run models        (needs the internet; talks only to miot-spec.org and home.miot-spec.com)
 //
@@ -142,17 +142,17 @@ ${family.map(({ e, row }) => `  ${JSON.stringify(e.model)}: ${JSON.stringify(row
 `,
 );
 
-const readmeFile = path.join(here, "../../README.md");
-const readme = readFileSync(readmeFile, "utf8");
+const tableFile = path.join(here, "../../docs/models.md");
+const page = readFileSync(tableFile, "utf8");
 const [START, END] = ["<!-- models:start (written by `npm run models`) -->", "<!-- models:end -->"];
-const [a, b] = [readme.indexOf(START), readme.indexOf(END)];
-if (a < 0 || b < a) throw new Error("README.md has no model table markers.");
+const [a, b] = [page.indexOf(START), page.indexOf(END)];
+if (a < 0 || b < a) throw new Error("docs/models.md has no model table markers.");
 const table = family
   .filter(({ e }) => e.model !== REFERENCE)
   .map(({ e, row }) => `| \`${e.model.split(".")[2]}\` | ${row.name ?? ""} | ${row.stage} | ${missingFunctions(row).join(", ")} |`);
 writeFileSync(
-  readmeFile,
-  `${readme.slice(0, a)}${START}\n| Code | Name | Specification | Left out: not in its specification |\n|---|---|---|---|\n${table.join("\n")}\n${readme.slice(b)}`,
+  tableFile,
+  `${page.slice(0, a)}${START}\n| Code | Name | Specification | Left out: not in its specification |\n|---|---|---|---|\n${table.join("\n")}\n${page.slice(b)}`,
 );
 const known = new Set([...Object.values(statusSets[0]!), ...Object.keys(OTHER_STATUS)]);
 const strange = [...new Set(statusSets.flatMap((s) => Object.values(s)))].filter((n) => !known.has(n));

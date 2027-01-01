@@ -10,7 +10,7 @@ This is a spare-time project of one person, so there is no fixed time for an ans
 
 ## Which version
 
-Only the latest state of the branch `main` gets fixes. How to update: [README, "Update and removal"](README.md#update-and-removal).
+Only the latest state of the branch `main` gets fixes. How to update: [Update and removal](docs/update.md).
 
 ## What counts
 
@@ -20,4 +20,15 @@ Above all, anything that lets somebody without the owner's password or an allowe
 - get the Xiaomi login, the robot's key, the password or a session,
 - connect an app of their own to the owner's program.
 
-Problems in Xiaomi's cloud, in the robot itself or in Mi Home belong to Xiaomi. One of them is how the robot is made: in the home network it obeys everybody who has its key. How the program protects its secrets, and the limits that are already known, are in the [README, "Security notes"](README.md#security-notes).
+Problems in Xiaomi's cloud, in the robot itself or in Mi Home belong to Xiaomi. One of them is how the robot is made: in the home network it obeys everybody who has its key. How the program protects its secrets, and the limits that are already known, are [below](#security-notes).
+
+## Security notes
+
+- Anyone who can use the connector or the panel can control the vacuum. The password gets in, and, if you turned them on, the GitHub account with the id in `ALLOWED_GITHUB_ID` and the Google addresses in `ALLOWED_GOOGLE_EMAILS`. This is checked on every request: after you remove an address, change the password or turn a sign-in off, the app has to connect again.
+- `npm run password` makes a new password of 24 random characters. It signs out every panel opened with the password and disconnects every app connected with the old one. A password shorter than 16 characters does not work at all.
+- The panel's session lasts 30 days from the last use. "Sign out" only removes it from that browser, and a copied cookie would go on working; to end the sessions on every device, make a new password (for sessions opened with GitHub or Google: a new client secret). An address taken off `ALLOWED_GOOGLE_EMAILS` loses its sessions at once.
+- Only Claude and ChatGPT can register as OAuth clients (OAuth is the sign-in that they use).
+- `XIAOMI_SESSION` gives access to your whole Xiaomi account, not only to the vacuum. Treat it and the folder `.secrets` like a password. If it leaks, a new password of the panel does not help: change the password of your Xiaomi account, then sign in again with a new QR code. Nobody has checked yet that this ends the old login. In the database the session is kept encrypted (AES-GCM); the key is in the Worker secret and in the copy in `.secrets`.
+- Without Cloudflare, the password, the Xiaomi login, the robot's key and the database are files in the data folder or volume, not encrypted by this program. With `--direct-only` the Xiaomi login is not among them. Whoever has the key and is in your home network can control the robot without any password. If the key leaks, connect the robot to Wi-Fi again in Mi Home, which gives it a new key, and run `npm run login`. A login made for Cloudflare does not contain the key. The program answers only to `localhost` and to `PUBLIC_URL`.
+- The connector's sign-in pages accept about 10 requests a minute from one address to each page, and at most 50 a day in total, because they write to the storage before anyone has signed in. A stranger can use up the 50; then a new app cannot be connected until 00:00 UTC. The panel and the apps already connected keep working. The panel's sign-in accepts about 10 tries a minute from one address.
+- Each connected app refreshes its token about once an hour, which makes about 48 KV writes a day per connection (KV is Cloudflare's key-value storage). The free plan allows 1,000 a day.

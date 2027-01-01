@@ -1,5 +1,5 @@
 # docker compose up -d
-# The commands in the README were tried with Podman. This file is started only by the automatic check on GitHub,
+# The commands in docs/home.md were tried with Podman. This file is started only by the automatic check on GitHub,
 # without a robot. Please report how it went.
 # Put your settings into a file named .env next to this one; .env.example shows them.
 services:
@@ -11,7 +11,7 @@ services:
     # With Podman on Linux write "always": before version 6 it does not start an "unless-stopped" one after a reboot.
     restart: unless-stopped
     ports:
-      # Only this computer can open it. For other devices see "From a phone" in the README.
+      # Only this computer can open it. For other devices see "From a phone, and from Claude" in docs/home.md.
       - "127.0.0.1:${PORT:-8787}:8787"
     environment:
       TIMEZONE: ${TIMEZONE:?write TIMEZONE=Europe/Berlin (the time zone of your home) into the file .env}
@@ -31,5 +31,5 @@ services:
 
 volumes:
   data:
-    # The volume of `docker run` in the README, whatever the name of this folder is.
+    # The volume of `docker run` in docs/home.md, whatever the name of this folder is.
     name: robovacuum-assistant-data

@@ -877,7 +877,7 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
 
 export const hasCarpets = (p: ModelRow) => CARPET_KEYS.some((k) => hasProp(p, P[k]));
 
-/** English names of the functions the model's specification does not have: for the status tool and the table in README.md. */
+/** English names of the functions the model's specification does not have: for the status tool and the table in docs/models.md. */
 export function missingFunctions(p: ModelRow): string[] {
   const no: string[] = [];
   if (!p.modes.includes(2)) no.push("mop only");

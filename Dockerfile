@@ -1,4 +1,4 @@
-# RoboVacuum Assistant without Cloudflare. For Docker or Podman; the commands are in the README, "Without Cloudflare".
+# RoboVacuum Assistant without Cloudflare. For Docker or Podman; the commands are in docs/home.md.
 FROM docker.io/library/node:24-bookworm-slim AS build
 WORKDIR /app/worker
 COPY worker/package.json worker/package-lock.json worker/.npmrc ./

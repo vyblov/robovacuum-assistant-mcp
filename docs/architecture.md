@@ -1,0 +1,92 @@
+# Architecture
+
+A diagram of the parts, and the reasons for the design, are in the [README](../README.md#how-it-is-built).
+
+The program is a Cloudflare Worker, or the same code on your own computer. On Cloudflare every command and every status goes through the Xiaomi cloud, because a program there cannot reach into your home network. At home the program can talk to the robot itself, and then only the map comes from the cloud; [other ways](home.md#directly-or-through-the-cloud) can be chosen.
+
+MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, OAuth their sign-in. D1 is Cloudflare's database, cron its timer. A Worker secret is a value that Cloudflare stores encrypted and does not show again.
+
+| File in `worker/src` | Role |
+|---|---|
+| `index.ts` | entry point: HTTP routes, OAuth provider, cron |
+| `name.ts` | the name of the program |
+| `auth.ts` | sign-in for Claude and ChatGPT: password, GitHub or Google, and who is allowed in |
+| `password.ts` | the owner's password |
+| `panel-session.ts` | the panel's session, and signing in to it with GitHub or Google |
+| `mcp.ts` | the tools that Claude and ChatGPT see |
+| `panel.ts` | what the web panel calls; the page itself is in `worker/public` |
+| `actions.ts` | the commands shared by the tools and the panel |
+| `limits.ts` | the limit of requests from one address |
+| `models.ts`, `models.generated.ts` | supported models and what each of them lacks |
+| `vacuum.ts` | property and action numbers, starting a clean, dock commands, consumables |
+| `watchdog.ts` | the cron job: missed cleans, repeated starts, putting settings back |
+| `schedule.ts`, `time.ts` | settings of the automation, local time |
+| `rooms.ts`, `map.ts` | the robot's map: room names, and the picture that `worker/public/map.js` draws in the panel |
+| `session.ts` | the way to the robot, directly or through the cloud; keeping and renewing the Xiaomi login |
+| `xiaomi.ts` | Xiaomi's cloud: QR login, request signing and encryption |
+| `store.ts` | D1 tables: settings, events, observations, decisions |
+
+`worker/local/server.ts` runs the same Worker without Cloudflare. It uses [workerd](https://github.com/cloudflare/workerd), Cloudflare's open-source runtime, and keeps the database in a folder. [Miniflare](https://github.com/cloudflare/workers-sdk/tree/main/packages/miniflare) starts it; its version is fixed in `worker/package.json`. `worker/local/robot.ts` is its line to the robot. It is outside the Worker, because a Worker cannot send the kind of messages (UDP) that the robot understands. The robot's key stays in this part and does not get into the Worker. `worker/scripts/connection.ts` changes the way to the robot.
+
+## How a start works
+
+A command is accepted before the robot has done anything, so the program looks at the robot until it moves.
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant App as Claude or panel
+  participant P as Program
+  participant X as Robot, directly or<br/>through the Xiaomi cloud
+  You->>App: Vacuum the kitchen
+  App->>P: start: dry, kitchen
+  Note over P: Marks the start in the database,<br/>only one runs at a time
+  P->>X: state and rooms?
+  X-->>P: on the dock, kitchen found
+  Note over P: Saves the settings it will change
+  P->>X: settings and start
+  X-->>P: accepted
+  loop every 5 seconds, for up to 25 seconds
+    P->>X: has it moved?
+    X-->>P: status
+  end
+  alt it moved
+    P-->>App: started
+  else not yet
+    P-->>App: accepted, not moving yet
+    Note over P: The timer looks again later
+  else you say stop meanwhile
+    App->>P: stop
+    Note over P: Removes the mark,<br/>so nothing more is sent
+    P->>X: stop
+    P-->>App: the start was cancelled
+  end
+```
+
+## How the automation decides
+
+It starts a dry clean only when it can tell that the robot stayed on the dock. In every other case it does nothing and writes the reason into the history. It decides within 3 hours after the time of the clean: if the program does not run then, cannot reach the robot, or you turned the automation on only after that time, the history may say nothing about that clean.
+
+```mermaid
+flowchart TD
+  tick["Every 5 minutes:<br/>read the robot, save its status"] --> due{"Was a wet clean due<br/>10 minutes ago or more?"}
+  due -->|"no"| rest["Do nothing"]
+  due -->|"yes"| moved{"What did the robot do<br/>since that time?"}
+  moved -->|"it cleaned"| fine["Write: the robot was cleaning<br/>at about that time,<br/>so no dry clean"]
+  moved -->|"not clear"| later["Look again in 5 minutes.<br/>After 3 hours: do nothing,<br/>write why"]
+  moved -->|"stayed on the dock"| free{"Can it go now?<br/>Quiet hours,<br/>times confirmed"}
+  free -->|"no"| later
+  free -->|"yes"| dry["Switch to vacuum only, start,<br/>check that it moved"]
+  dry --> back["After the clean:<br/>put the mode back"]
+```
+
+With a battery below 20 % the program first waits for the charge, but at the last check of the 3 hours it starts anyway.
+
+If you stop or pause the robot, or send it to the dock, through the program at or after the time of a scheduled clean, no dry clean starts instead of that clean. This holds even if your command was meant for another clean. A stop with the robot's own button or in Mi Home counts too, but only if the program could notice it.
+
+## Choices that explain the code
+
+- The Worker prefers doing nothing to guessing. It starts the replacement dry clean only when its history shows that the robot stayed on the dock, or, after a gap in the history, when the robot reports no water and the area of its last job has not changed. A robot that stands idle counts as docked only if the history shows that it was on the dock.
+- The X20 Max has no water level sensor that the program could read. "No water" is recognised by fault codes, mainly 210030. 23 of the 37 other models list such a sensor (property 2.98); the program does not use it yet.
+- The format of the robot's own schedule is undocumented, so you tell the Worker once when your wet cleans are scheduled (`set_auto_dry`, or the panel). The times are in the zone `TIMEZONE`.
+- A setting is changed only if its old value could be read, because otherwise it could not be put back.

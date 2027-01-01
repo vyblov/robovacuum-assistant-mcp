@@ -18,7 +18,7 @@
 //   TIMEZONE     of the home, such as Europe/Berlin; without it, the last one given, then the time zone of this computer
 //   PORT, HOST   8787 and 127.0.0.1 (only this computer)
 //   PUBLIC_URL   https://... if something with a certificate (a tunnel, a reverse proxy) leads here
-//   GITHUB_*, GOOGLE_*, ALLOWED_*   the optional ways to sign in, as in the README
+//   GITHUB_*, GOOGLE_*, ALLOWED_*   the optional ways to sign in, as in docs/sign-in.md
 import { existsSync, readdirSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -274,7 +274,7 @@ export async function start(s: Settings, log: (line: string) => void = console.l
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = originFor(req.headers.host, s.publicUrl);
-    if (!origin) return plain(res, 421, "Unknown address. Open http://localhost, or set PUBLIC_URL (see README).");
+    if (!origin) return plain(res, 421, "Unknown address. Open http://localhost, or set PUBLIC_URL (see docs/home.md).");
     if (!req.url?.startsWith("/")) return plain(res, 400, "Bad request");
     const url = new URL(origin + req.url);
     const read = req.method === "GET" || req.method === "HEAD";
