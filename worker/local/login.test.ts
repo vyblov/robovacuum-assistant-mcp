@@ -19,13 +19,14 @@ const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 function command(script: string, args: string[], scenario: string, env: Record<string, string>) {
   const { ROBOVACUUM_DATA: _, ...clean } = process.env;
   return {
-    args: ["--no-warnings", "--experimental-strip-types", "--import", pathToFileURL(path.join(here, "fake-xiaomi.ts")).href, path.join(home, "worker", "scripts", script), ...args],
+    args: ["--import", pathToFileURL(path.join(here, "fake-xiaomi.ts")).href, path.join(home, "worker", "scripts", script), ...args],
     options: { cwd: path.join(home, "worker"), env: { ...clean, SCENARIO: scenario, ...env }, timeout: 60_000 },
   };
 }
 function result(code: number | null, text: string) {
   assert.doesNotMatch(text, /SECRET/);
   assert.ok(!text.includes(TOKEN), "the robot's key is not printed");
+  assert.doesNotMatch(text, /ExperimentalWarning/);
   assert.doesNotMatch(text, /\p{Script=Cyrillic}/u, "everything is in English");
   return { code, text: text.replaceAll("\r", "") };
 }

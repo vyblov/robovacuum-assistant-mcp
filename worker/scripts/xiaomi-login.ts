@@ -85,7 +85,7 @@ async function step<T>(failed: string, work: () => Promise<T>): Promise<T> {
     return await work();
   } catch (e) {
     const { message, cause } = e as Error & { cause?: { code?: string } };
-    throw new Error(`${failed}\n(${message}${cause?.code ? `, ${cause.code}` : ""})`);
+    throw new Error(`${failed}\n(${message}${cause?.code ? `, ${cause.code}` : ""})`, { cause: e });
   }
 }
 
@@ -164,8 +164,8 @@ function openFile(file: string) {
 async function listDevices(session: Session, region: Region): Promise<Device[]> {
   const s = { ...session, region };
   const json = await miotRequest(s, "/home/device_list", { getVirtualModel: true, getHuamiDevices: 1, get_split_device: false, support_smart_home: true });
-  if (json?.code !== 0) throw new Error(`Xiaomi: ${json?.code} ${json?.message ?? ""}`.trim());
-  const list = (json?.result?.list ?? []) as Omit<Device, "region">[];
+  if (json.code !== 0) throw new Error(`Xiaomi: ${json.code} ${json.message ?? ""}`.trim());
+  const list = ((json.result as { list?: unknown } | null | undefined)?.list ?? []) as Omit<Device, "region">[];
   return list.map((d) => ({ ...d, did: String(d.did), model: d.model ?? "", region }));
 }
 
@@ -270,7 +270,7 @@ async function main() {
   if (all.length) console.log("Devices (* = a robot this program supports):");
   for (const d of all) console.log(`  ${profileOf(d.model) ? "*" : " "} ${d.name} | ${d.model} | did ${d.did} | ${d.region}${d.isOnline === false ? " | offline" : ""}`);
   const silent = `These servers did not answer: ${failed.join(", ")}.`;
-  if (failed.length && !all.some((d) => (didArg ? d.did === didArg : profileOf(d.model)))) {
+  if (failed.length && !all.some((d) => (didArg ? d.did === didArg : profileOf(d.model) !== null))) {
     throw new Error(`${silent} The robot is not on the others, so it may be there. Run the script again.`);
   }
   const vacuum = pickVacuum(all);
@@ -295,7 +295,7 @@ async function main() {
   const values = (check?.result ?? []) as { piid: number; siid: number; code: number; value?: unknown }[];
   const status = values.find((v) => v.siid === 2)?.value;
   const battery = values.find((v) => v.siid === 3)?.value;
-  console.log(`Robot "${vacuum.name}": state ${status ?? "?"}, battery ${battery ?? "?"}%, server ${vacuum.region}.`);
+  console.log(`Robot "${vacuum.name}": state ${String(status ?? "?")}, battery ${String(battery ?? "?")}%, server ${vacuum.region}.`);
 
   const same = before?.did === vacuum.did;
   const seed: LoginFile = { version: 1, issuedAt: Date.now(), vaultKey: b64(crypto.getRandomValues(new Uint8Array(32))), did: vacuum.did, model: vacuum.model, session };

@@ -508,6 +508,7 @@ If you stop or pause the robot, or send it to the dock, through the program at o
 cd worker
 npm ci
 npm run typecheck
+npm run lint
 npm test
 npm run test:page
 npm run test:local

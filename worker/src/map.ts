@@ -41,7 +41,7 @@ export async function mapKey(model: string, did: string): Promise<CryptoKey> {
 /** Decrypts a downloaded map blob ({"version":2,"data":"<base64>"}) to its JSON text. */
 export async function decryptMap(raw: Uint8Array, model: string, did: string): Promise<string> {
   const text = new TextDecoder().decode(raw).trim();
-  let envelope: { version?: number; data?: string } | null = null;
+  let envelope: { version?: number; data?: string } | null;
   try {
     envelope = JSON.parse(text) as { version?: number; data?: string };
   } catch {
@@ -77,7 +77,7 @@ export function extractJsonArray(text: string, key: string): unknown[] | null {
       depth--;
       if (depth === 0) {
         try {
-          const v = JSON.parse(text.slice(open, i + 1));
+          const v: unknown = JSON.parse(text.slice(open, i + 1));
           return Array.isArray(v) ? v : null;
         } catch {
           return null;
@@ -158,9 +158,11 @@ async function downloadMap(client: MiotClient, objName: string): Promise<{ text:
   let url: string | undefined;
   for (const path of ["/v2/home/get_interim_file_url_pro", "/v2/home/get_interim_file_url"]) {
     const json = await client.call(path, { obj_name: objName });
-    url = json?.result?.url;
-    if (json?.code === 0 && typeof url === "string") break;
-    url = undefined;
+    const found = (json.result as { url?: unknown } | null | undefined)?.url;
+    if (json.code === 0 && typeof found === "string") {
+      url = found;
+      break;
+    }
   }
   if (!url) throw new Error("The cloud gave no link to the map file.");
   const file = await client.download(url);
@@ -230,9 +232,9 @@ export function mapPicture(json: string, robotIds: number[], strict = false): Ma
   if (typeof points === "string") points = JSON.parse(points);
   const path: number[][] = [];
   let line: number[] = [];
-  for (const e of Array.isArray(points) ? points : []) {
+  for (const e of (Array.isArray(points) ? points : []) as ({ x?: unknown; y?: unknown; type?: unknown } | null)[]) {
     const p = point(e?.x, e?.y);
-    if (!p || e.type === 0) {
+    if (!p || e?.type === 0) {
       if (line.length > 2) path.push(line);
       line = [];
     } else if (Math.abs(p[0] - (line.at(-2) ?? -9)) + Math.abs(p[1] - (line.at(-1) ?? -9)) >= 0.5) line.push(...p);

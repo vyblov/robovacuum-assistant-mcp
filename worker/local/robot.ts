@@ -386,7 +386,7 @@ export class Robot {
 
   /** Is the right robot there? Also reads its clock. A stop that comes meanwhile ends the wait. */
   private async hello(socket: Socket, job: Job): Promise<boolean> {
-    this.clock = null;
+    this.clock = null as typeof this.clock; // the answer fills it while this function waits
     this.onHello = () => job.wake?.();
     await this.send(socket, HELLO, this.ip);
     // A robot that has been left alone for a while often misses the first one.

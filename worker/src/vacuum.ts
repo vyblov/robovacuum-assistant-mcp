@@ -307,7 +307,7 @@ const SETTING_LABEL: Record<SettingKey, string> = {
 };
 
 function valueText(key: SettingKey, value: SettingValue): string {
-  if (key === "carpetAvoidance") return value ? "on" : "off";
+  if (key === "carpetAvoidance") return Number(value) ? "on" : "off";
   const texts: Record<number, string> = { carpetMethod: CARPET_METHOD_TEXT, mode: MODE_TEXT, suction: SUCTION_TEXT, water: WATER_TEXT, passes: {} }[key];
   return texts[Number(value)] ?? String(value);
 }
@@ -644,7 +644,7 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
     ...(req.passes !== undefined ? { passes: req.passes } : {}),
   };
   // Read only what this clean needs, so a plain start asks the robot for nothing new.
-  const extra = PUT_BACK_FIRST.filter((k) => want[k] !== undefined || t.leftovers?.[k]);
+  const extra = PUT_BACK_FIRST.filter((k) => want[k] !== undefined || !!t.leftovers?.[k]);
   const head = await client.getProps([
     P.status,
     P.mode,
@@ -686,7 +686,7 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
     return refuse("The clean was not started: the robot's current carpet settings could not be read, so there would be nothing to put back afterwards. Nothing was changed.");
   }
 
-  let why: Cancelled | null = null;
+  let why: Cancelled | null;
   if (req.carpets) {
     if ((why = await cancelled())) return stopped(why);
     // First of all, so that a refusal leaves the other settings alone.
@@ -1176,7 +1176,7 @@ export async function readMapObjectName(client: MiotClient): Promise<string | nu
   const v = valueOf(r, P.mapObject);
   if (typeof v !== "string" || !v) return null;
   try {
-    const j = JSON.parse(v) as { obj_name?: unknown };
+    const j = JSON.parse(v) as { obj_name?: unknown } | null;
     if (j && typeof j === "object" && typeof j.obj_name === "string") return j.obj_name;
   } catch {
     // plain "<uid>/<did>/0"

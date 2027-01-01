@@ -2,13 +2,18 @@
 // It packs and unpacks by itself, without robot.ts, so that a mistake there does not hide itself.
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { createSocket, type Socket } from "node:dgram";
+import type { PropRef, PropSet } from "../src/session.ts";
 import { FakeRobot } from "../test/fake-robot.ts";
 
 export const TOKEN = "00112233445566778899aabbccddeeff";
 const md5 = (b: Buffer) => createHash("md5").update(b).digest();
 const LOCAL_CODES: Record<number, number> = { [-704040003]: -4003, [-704042011]: -4004 };
 
-type Request = { id: number; method: string; params: any };
+type Request = { id: number } & (
+  | { method: "action"; params: { siid: number; aiid: number; in: unknown[] } }
+  | { method: "get_properties"; params: PropRef[] }
+  | { method: "set_properties"; params: PropSet[] }
+);
 
 export class UdpRobot {
   robot = new FakeRobot();
@@ -76,7 +81,7 @@ export class UdpRobot {
     const r = JSON.parse(text.slice(0, -1)) as Request;
     if (this.ids.has(r.id)) return; // the real one ignores a number it has seen lately
     this.ids.add(r.id);
-    const names = (list: any[]) => list.map((p) => `${p.siid}.${p.piid}`).join(" ");
+    const names = (list: PropRef[]) => list.map((p) => `${p.siid}.${p.piid}`).join(" ");
     const what = r.method === "action" ? `action ${r.params.siid}.${r.params.aiid}` : r.method === "get_properties" ? `get ${names(r.params)}` : `set ${names(r.params)}`;
     this.seen.push(what);
     if (this.busy) return void this.collisions++;

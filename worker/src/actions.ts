@@ -234,7 +234,7 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
     if (!halts && !unsaved) throw e;
     // The cloud or the login: the owner still has to be able to stop the robot.
     const arrived = halts ? ` The command "${COMMAND_TEXT[command as SimpleCommand]}" may not have arrived: use the button on the robot or the Mi Home app.` : "";
-    throw new Error(`${(e as Error).message.replace(/\.?$/, ".")}${arrived}${unsaved}`);
+    throw new Error(`${(e as Error).message.replace(/\.?$/, ".")}${arrived}${unsaved}`, { cause: e });
   }
 }
 

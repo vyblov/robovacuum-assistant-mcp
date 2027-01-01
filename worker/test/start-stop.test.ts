@@ -90,7 +90,7 @@ async function stopAtEveryMoment(prepare: () => Promise<void>, work: (db: D1Data
         const value = Reflect.get(target, key);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
-          await moment(key === "action" ? `action ${args[0]}.${args[1]} ` : "");
+          await moment(key === "action" ? `action ${args.slice(0, 2).join(".")} ` : "");
           return value.apply(target, args);
         };
       },

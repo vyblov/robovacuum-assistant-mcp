@@ -54,7 +54,11 @@ globalThis.setTimeout = ((f: () => void, ms: number) => wait(f, ms === 3000 ? 5 
 
 childProcess.spawn = ((command: string, args: string[]) => {
   console.log(`[started: ${path(command)} ${args.map(path).join(" ")}]`);
-  const child = Object.assign(new EventEmitter(), { unref() {}, stdin: { end: (text: string) => console.log(`[given: did ${JSON.parse(text).did}, with ${Object.keys(JSON.parse(text)).join(" ")}]`) } });
+  const given = (text: string) => {
+    const login = JSON.parse(text) as { did: string };
+    console.log(`[given: did ${login.did}, with ${Object.keys(login).join(" ")}]`);
+  };
+  const child = Object.assign(new EventEmitter(), { unref() {}, stdin: { end: given } });
   setImmediate(() => child.emit("close", scenario === "upload-fails" ? 1 : 0));
   return child;
 }) as unknown as typeof childProcess.spawn;

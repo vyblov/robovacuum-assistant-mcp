@@ -1,7 +1,7 @@
 // Xiaomi (Mi Home) cloud client: request signing, RC4 encryption, session renewal and QR login.
 //
 // Self-contained on purpose (no relative imports): the local login script runs this same file
-// with `node --experimental-strip-types`, and the Worker bundles it.
+// with Node.js, and the Worker bundles it.
 //
 // Protocol, as implemented by the maintained open-source clients (token extractor,
 // hass-xiaomi-miot, XiaomiGateway3, ha-xiaomi-vacuum):
@@ -208,8 +208,11 @@ const AUTH_MESSAGE = /auth err|invalid signature|SERVICETOKEN_EXPIRED/i;
 
 export type CallOptions = { fetch?: FetchFn; now?: () => number; random8?: () => Uint8Array; timeoutMs?: number };
 
+/** What an answer of the cloud can have. What is in `result` depends on the call: whoever reads it says what it expects. */
+export type CloudAnswer = { code?: number; message?: string; result?: unknown };
+
 /** One signed API call. Throws AuthError when the credentials are rejected. */
-export async function miotRequest(session: Session, path: string, body: unknown, opts: CallOptions = {}): Promise<any> {
+export async function miotRequest(session: Session, path: string, body: unknown, opts: CallOptions = {}): Promise<CloudAnswer> {
   const doFetch = opts.fetch ?? fetch;
   const nonce = makeNonce((opts.now ?? Date.now)(), opts.random8?.());
   const { form, key } = await signRequest(path, JSON.stringify(body), session.ssecurity, nonce);
@@ -236,7 +239,7 @@ export async function miotRequest(session: Session, path: string, body: unknown,
   }
   if (res.status === 401 || res.status === 403 || res.status === 426) throw new AuthError(res.status, text);
   if (!res.ok) throw new CloudError(`Xiaomi cloud answered HTTP ${res.status}: ${text.slice(0, 120)}`);
-  const json = (await decodeResponse(text, key)) as { code?: number; message?: string };
+  const json = (await decodeResponse(text, key)) as CloudAnswer;
   if (json.code === 2 || json.code === 3 || AUTH_MESSAGE.test(String(json.message ?? ""))) {
     throw new AuthError(res.status, JSON.stringify(json));
   }
@@ -322,7 +325,7 @@ export async function renewSession(session: Session, doFetch: FetchFn = fetch, t
   }
   let j: Record<string, unknown> & { code?: number; ssecurity?: string; location?: string; passToken?: string; cUserId?: string };
   try {
-    j = JSON.parse(stripStart(text));
+    j = JSON.parse(stripStart(text)) as typeof j;
   } catch {
     throw new CloudError(`Xiaomi account server answered HTTP ${res.status}: ${text.slice(0, 120)}`);
   }

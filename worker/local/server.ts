@@ -398,7 +398,7 @@ async function main(): Promise<void> {
     process.on(signal, () => {
       if (stopping) return;
       stopping = true;
-      app.stop().finally(() => process.exit(0));
+      void app.stop().finally(() => process.exit(0));
     });
   }
 }

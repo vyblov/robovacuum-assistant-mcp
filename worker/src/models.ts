@@ -11,6 +11,7 @@
 //     becomes a number outside the known ones (isUnfamiliar), which never counts as free or on the dock.
 import { MODELS, STATUS_SETS } from "./models.generated.ts";
 import type { ActionResult, Download, MiotClient, PropRef, PropSet, PropValue } from "./session.ts";
+import type { CloudAnswer } from "./xiaomi.ts";
 
 export type ModelRow = {
   /** Shop name, where the product page has one. */
@@ -156,7 +157,7 @@ class ModelClient implements MiotClient {
     return hasAction(this.profile, { siid, aiid }) ? this.inner.action(siid, aiid, input) : { code: NO_ACTION };
   }
 
-  call(path: string, body: unknown): Promise<any> {
+  call(path: string, body: unknown): Promise<CloudAnswer> {
     return this.inner.call(path, body);
   }
 

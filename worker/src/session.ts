@@ -12,6 +12,7 @@ import {
   ACCOUNT_TIMEOUT_MS,
   AuthError,
   b64,
+  type CloudAnswer,
   CloudError,
   type FetchFn,
   fetchFailure,
@@ -173,7 +174,7 @@ export interface MiotClient {
   setProps(props: PropSet[]): Promise<PropValue[]>;
   action(siid: number, aiid: number, input: unknown[]): Promise<ActionResult>;
   /** Any signed API call; `path` excludes "/app". */
-  call(path: string, body: unknown): Promise<any>;
+  call(path: string, body: unknown): Promise<CloudAnswer>;
   /** Plain GET of a temporary file URL handed out by the cloud (the map). */
   download(url: string): Promise<Download>;
 }
@@ -251,10 +252,10 @@ export class CloudClient implements MiotClient {
     await this.current();
   }
 
-  async call(path: string, body: unknown): Promise<any> {
+  async call(path: string, body: unknown): Promise<CloudAnswer> {
     const s = await this.current();
     const opts = { fetch: this.deps.fetch, now: this.deps.now, timeoutMs: this.deps.timeoutMs };
-    let json: any;
+    let json: CloudAnswer;
     try {
       json = await miotRequest(s, path, body, opts);
     } catch (e) {
@@ -455,7 +456,7 @@ export class HomeClient implements MiotClient {
     return this.ask({ do: "action", siid, aiid, input });
   }
 
-  async call(path: string, body: unknown): Promise<any> {
+  async call(path: string, body: unknown): Promise<CloudAnswer> {
     if (!this.cloud) throw new Error(NO_CLOUD);
     return this.cloud.call(path, body);
   }

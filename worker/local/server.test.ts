@@ -114,7 +114,7 @@ test("a request that comes one byte at a time takes no more memory than its size
         socket.write("0\r\n\r\n");
       });
       let text = "";
-      socket.setEncoding("utf8").on("data", (d) => (text += d)).on("end", () => resolve(text)).on("error", reject);
+      socket.setEncoding("utf8").on("data", (d) => (text += String(d))).on("end", () => resolve(text)).on("error", reject);
     })),
   );
   clearInterval(watch);
@@ -255,7 +255,7 @@ test("a start that fails ends, and does not keep the process alive", () => {
     const { settingsFrom, start } = await import(${JSON.stringify(new URL("./server.ts", import.meta.url).href)});
     await start({ ...settingsFrom({ ROBOVACUUM_DATA: ${JSON.stringify(dir)}, TIMEZONE: "Europe/Kyiv" }), port: 0 }).catch((e) => console.log("failed:", e.message));`;
   // Node.js itself in the place of workerd: it ends at once with an error, as workerd does on a computer without trusted certificates.
-  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "--eval", code], { encoding: "utf8", timeout: 30_000, env: { ...process.env, MINIFLARE_WORKERD_PATH: process.execPath } });
+  const r = spawnSync(process.execPath, ["--input-type=module", "--eval", code], { encoding: "utf8", timeout: 30_000, env: { ...process.env, MINIFLARE_WORKERD_PATH: process.execPath } });
   rmSync(dir, { recursive: true, force: true });
   assert.match(r.stdout, /failed: /, r.stderr);
   assert.equal(r.status, 0, `signal: ${r.signal}`);
