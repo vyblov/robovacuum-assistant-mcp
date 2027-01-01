@@ -1,0 +1,65 @@
+name: Model report
+description: Tell how the program works with your Xiaomi robot vacuum
+title: "Model report: "
+labels: ["model"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying it. Issues are public: do **not** post the contents of `.secrets/`, tokens, the device id (`did`), your email, addresses or room names you want to keep private.
+  - type: input
+    id: model
+    attributes:
+      label: Model code
+      description: Printed by the login script and shown by `vacuum_status`.
+      placeholder: xiaomi.vacuum.d102gl
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Shop name and region
+      placeholder: Xiaomi Robot Vacuum X20 Pro, Europe
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: In Mi Home, in the robot's settings.
+  - type: dropdown
+    id: way
+    attributes:
+      label: How the program reaches the robot
+      description: At home `npm run connection` shows it.
+      options:
+        - Through Xiaomi's cloud (always so on Cloudflare)
+        - Directly, in the home network
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What worked
+      description: Tick only what you saw the robot do. "Accepted" is not enough.
+      options:
+        - label: Status and battery are right
+        - label: Dry clean of the whole home
+        - label: Wet clean of the whole home
+        - label: Clean of one room, and it was the right room
+        - label: Room names are right
+        - label: Stop, pause, resume, dock
+        - label: "`carpets: avoid`: the robot really left the carpets alone"
+        - label: Water level and number of passes
+        - label: Emptying the dust bin into the dock
+        - label: Washing and drying the mop
+        - label: Percentages of the consumables match Mi Home
+        - label: The previous settings came back after the clean
+  - type: textarea
+    id: problems
+    attributes:
+      label: What did not work
+      description: What you asked for, what the program answered, what the robot did.
+  - type: textarea
+    id: codes
+    attributes:
+      label: Unknown statuses and fault codes
+      description: Numbers the program showed, and what Mi Home said at that moment. In the panel they look like "Fault code 123"; in Claude and in the history like "code 123" (a fault) or "unknown state 22" (a state the program does not know).

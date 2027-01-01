@@ -1,0 +1,79 @@
+// Cloudflare Worker for RoboVacuum Assistant: a Xiaomi robot vacuum (X20 Max family) for Claude and ChatGPT, plus a
+// cron that starts a dry clean when the scheduled wet clean did not start.
+// The setup in README.md fills in the values marked SET. Run wrangler only from this folder.
+// The file has the format in which wrangler itself writes it, so that the ids are the only lines it changes.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "robovacuum-assistant",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"workers_dev": true,
+	// No public address for each version: an old one would go on answering with the password it was made with.
+	"preview_urls": false,
+	// Variables added in the Cloudflare dashboard survive a deploy.
+	"keep_vars": true,
+	"observability": {
+		"enabled": true
+	},
+	// The web panel. A path that is not a file here goes to the Worker.
+	"assets": {
+		"directory": "./public"
+	},
+	// Every 5 minutes (cron times are UTC; the schedule itself is in TIMEZONE).
+	"triggers": {
+		"crons": [
+			"*/5 * * * *"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "robovacuum-assistant-db",
+			// SET by `npx wrangler d1 create robovacuum-assistant-db --binding DB`
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Also limits the tries of the panel's password.
+	// Sign-in pages and client registration write to KV before anyone signs in (the Free plan allows
+	// 1,000 KV writes a day): at most 10 such requests a minute per IP address, plus a daily cap for
+	// everyone together in D1 (src/index.ts). namespace_id is any number not used by your other Workers.
+	"ratelimits": [
+		{
+			"name": "AUTH_LIMITER",
+			"namespace_id": "1001",
+			"simple": {
+				"limit": 10,
+				"period": 60
+			}
+		}
+	],
+	"kv_namespaces": [
+		{
+			// OAuth state for the MCP connector (clients, grants, tokens).
+			"binding": "OAUTH_KV",
+			// SET by `npx wrangler kv namespace create robovacuum-assistant-oauth --binding OAUTH_KV`
+			"id": "00000000000000000000000000000000"
+		}
+	],
+	"vars": {
+		// Optional, for sign-in with GitHub: the only account that can connect, by its numeric id (never changes),
+		// "id" on https://api.github.com/users/<login>. 0 = off. The login is shown on the sign-in page.
+		"ALLOWED_GITHUB_ID": "0",
+		"ALLOWED_GITHUB_LOGIN": "your-github-login",
+		// SET it to the time zone of your home, for example "Europe/Berlin": the times of the scheduled cleans are in it.
+		// While it is empty, the panel says so and no dry clean starts by itself.
+		"TIMEZONE": ""
+	}
+	// Secrets (set with `wrangler secret put`, never committed):
+	//   XIAOMI_SESSION        JSON from scripts/xiaomi-login.ts (Xiaomi session, device id, region)
+	//   OWNER_PASSWORD        opens the panel and connects Claude or ChatGPT (npm run password)
+	//   GITHUB_CLIENT_ID      optional, GitHub OAuth App for the connector login
+	//   GITHUB_CLIENT_SECRET
+	//   GOOGLE_CLIENT_ID      Google OAuth client (Web application) for "Sign in with Google";
+	//   GOOGLE_CLIENT_SECRET  Google sign-in is off unless all three are set
+	//   ALLOWED_GOOGLE_EMAILS comma-separated addresses allowed to sign in with Google (private: a secret, not a var)
+}

@@ -1,0 +1,13 @@
+# Copy to .dev.vars for `npm run dev` (local only; .dev.vars is git-ignored).
+# XIAOMI_SESSION is the one-line JSON from .secrets/xiaomi-session.json (written by scripts/xiaomi-login.ts) without
+# its part "home": that is the robot's own key, which the Worker does not need.
+XIAOMI_SESSION=
+# At least 16 characters; `npm run password -- --show` makes one.
+OWNER_PASSWORD=
+# GitHub sign-in (optional): off unless both are set and ALLOWED_GITHUB_ID in wrangler.jsonc is not 0.
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+# Google sign-in (optional): off unless all three are set. ALLOWED_GOOGLE_EMAILS is a comma-separated list.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+ALLOWED_GOOGLE_EMAILS=

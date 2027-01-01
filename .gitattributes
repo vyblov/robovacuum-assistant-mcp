@@ -1,0 +1,3 @@
+# Text files are kept with Unix line ends, whatever the computer they were written on.
+* text=auto
+*.png binary

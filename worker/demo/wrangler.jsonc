@@ -1,0 +1,23 @@
+// Only for `npm run demo`: runs on this computer and is never deployed.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "robovacuum-assistant-demo",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  // Fewer usage statistics from wrangler to Cloudflare; none at all with WRANGLER_SEND_METRICS=false (see README.md).
+  "send_metrics": false,
+  "assets": { "directory": "../public" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "robovacuum-assistant-demo", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "../migrations" }
+  ],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
+  "ratelimits": [{ "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }],
+  "vars": {
+    "OWNER_PASSWORD": "demo-demo-demo-demo",
+    "ALLOWED_GITHUB_ID": "0",
+    "ALLOWED_GITHUB_LOGIN": "",
+    "TIMEZONE": "Etc/UTC"
+  }
+}

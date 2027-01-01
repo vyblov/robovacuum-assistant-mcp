@@ -1,0 +1,274 @@
+// D1 storage: settings (JSON by key), events, per-tick observations and decided schedule slots.
+
+/**
+ * The start a request or a cron run is sending and checking right now. Deleting the row cancels it (cancelStart).
+ * `restore`: no start, but settings that are being put back.
+ */
+export type StartInProgress = { id: string; untilMs: number; restore?: true };
+
+export type EventRow = { id: number; at_ms: number; kind: string; message: string; data: string | null };
+export type Observation = {
+  at_ms: number;
+  status: number | null;
+  faults: number[];
+  mode: number | null;
+  battery: number | null;
+  /** Area (m²) and duration (s) of the current or last job, 2.6 / 2.7. */
+  area: number | null;
+  clean_s: number | null;
+  dnd: boolean | null;
+};
+type ObservationRow = Omit<Observation, "faults" | "dnd"> & { faults: string | null; dnd: number | null };
+export type SlotRow = { key: string; at_ms: number; outcome: string; detail: string | null; decided_ms: number };
+
+const EVENTS_KEEP_MS = 90 * 86_400_000;
+const OBSERVATIONS_KEEP_MS = 3 * 86_400_000;
+const SLOTS_KEEP_MS = 30 * 86_400_000;
+
+/** A setting and when it was last written, or null. */
+export async function getSettingRow<T>(db: D1Database, key: string): Promise<{ value: T; updatedMs: number } | null> {
+  const row = await db.prepare("SELECT value, updated_ms FROM settings WHERE key = ?").bind(key).first<{ value: string; updated_ms: number }>();
+  return row ? { value: JSON.parse(row.value) as T, updatedMs: row.updated_ms } : null;
+}
+
+export async function getSetting<T>(db: D1Database, key: string): Promise<T | null> {
+  return (await getSettingRow<T>(db, key))?.value ?? null;
+}
+
+/** Several settings read in one statement; one that was never saved is missing. */
+export async function getSettings<T extends object>(db: D1Database, ...keys: (keyof T & string)[]): Promise<Partial<T>> {
+  const { results } = await db.prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).bind(...keys).all<{ key: string; value: string }>();
+  return Object.fromEntries(results.map((r) => [r.key, JSON.parse(r.value)])) as Partial<T>;
+}
+
+const settingWrite = (db: D1Database, key: string, value: unknown, now: number) =>
+  db
+    .prepare(
+      "INSERT INTO settings (key, value, updated_ms) VALUES (?, ?, ?) " +
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms",
+    )
+    .bind(key, JSON.stringify(value), now);
+
+export async function putSetting(db: D1Database, key: string, value: unknown, now: number): Promise<void> {
+  await settingWrite(db, key, value, now).run();
+}
+
+export async function deleteSetting(db: D1Database, key: string): Promise<void> {
+  await db.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
+}
+
+export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: unknown): Promise<void> {
+  await db
+    .prepare("INSERT INTO events (at_ms, kind, message, data) VALUES (?, ?, ?, ?)")
+    .bind(now, kind, message, data === undefined ? null : JSON.stringify(data))
+    .run();
+}
+
+export async function recentEvents(db: D1Database, limit: number): Promise<EventRow[]> {
+  const { results } = await db.prepare("SELECT * FROM events ORDER BY at_ms DESC, id DESC LIMIT ?").bind(limit).all<EventRow>();
+  return results;
+}
+
+export async function lastEventOfKind(db: D1Database, kind: string): Promise<EventRow | null> {
+  return db.prepare("SELECT * FROM events WHERE kind = ? ORDER BY at_ms DESC, id DESC LIMIT 1").bind(kind).first<EventRow>();
+}
+
+export async function addObservation(db: D1Database, o: Observation): Promise<void> {
+  await db
+    .prepare("INSERT OR REPLACE INTO observations (at_ms, status, faults, mode, battery, area, clean_s, dnd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(o.at_ms, o.status, JSON.stringify(o.faults), o.mode, o.battery, o.area, o.clean_s, o.dnd === null ? null : o.dnd ? 1 : 0)
+    .run();
+}
+
+function fromRow(r: ObservationRow): Observation {
+  return { ...r, faults: r.faults ? (JSON.parse(r.faults) as number[]) : [], dnd: r.dnd === null ? null : r.dnd === 1 };
+}
+
+/** Observations from `fromMs` on, oldest first. */
+export async function observationsSince(db: D1Database, fromMs: number): Promise<Observation[]> {
+  const { results } = await db.prepare("SELECT * FROM observations WHERE at_ms >= ? ORDER BY at_ms").bind(fromMs).all<ObservationRow>();
+  return results.map(fromRow);
+}
+
+/** Observations after `afterMs` and before `beforeMs`, oldest first. */
+export async function observationsBetween(db: D1Database, afterMs: number, beforeMs: number): Promise<Observation[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM observations WHERE at_ms > ? AND at_ms < ? ORDER BY at_ms")
+    .bind(afterMs, beforeMs)
+    .all<ObservationRow>();
+  return results.map(fromRow);
+}
+
+/** The last observation at or before the time that read the area of the last job. */
+export async function observationWithArea(db: D1Database, atMs: number): Promise<Observation | null> {
+  const row = await db.prepare("SELECT * FROM observations WHERE at_ms <= ? AND area IS NOT NULL ORDER BY at_ms DESC LIMIT 1").bind(atMs).first<ObservationRow>();
+  return row ? fromRow(row) : null;
+}
+
+/** The last observation before `beforeMs` with a known status that is not one of `skip`. */
+export async function lastObservationBefore(db: D1Database, beforeMs: number, skip: readonly number[]): Promise<Observation | null> {
+  const notIn = skip.length ? ` AND status NOT IN (${skip.map(() => "?").join(",")})` : "";
+  const row = await db
+    .prepare(`SELECT * FROM observations WHERE at_ms < ? AND status IS NOT NULL${notIn} ORDER BY at_ms DESC LIMIT 1`)
+    .bind(beforeMs, ...skip)
+    .first<ObservationRow>();
+  return row ? fromRow(row) : null;
+}
+
+/** True when any observation since `sinceMs` had one of `statuses`. */
+export async function sawStatusSince(db: D1Database, sinceMs: number, statuses: readonly number[]): Promise<boolean> {
+  if (statuses.length === 0) return false;
+  const row = await db
+    .prepare(`SELECT 1 AS hit FROM observations WHERE at_ms >= ? AND status IN (${statuses.map(() => "?").join(",")}) LIMIT 1`)
+    .bind(sinceMs, ...statuses)
+    .first<{ hit: number }>();
+  return row !== null;
+}
+
+export async function getSlot(db: D1Database, key: string): Promise<SlotRow | null> {
+  return db.prepare("SELECT * FROM slots WHERE key = ?").bind(key).first<SlotRow>();
+}
+
+/** Records the decision for a slot; returns false if another run decided it first. */
+export async function decideSlot(db: D1Database, slot: Omit<SlotRow, "decided_ms">, now: number): Promise<boolean> {
+  const res = await db
+    .prepare("INSERT OR IGNORE INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES (?, ?, ?, ?, ?)")
+    .bind(slot.key, slot.at_ms, slot.outcome, slot.detail, now)
+    .run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+export async function updateSlot(db: D1Database, key: string, outcome: string, detail: string | null, now: number): Promise<void> {
+  await db.prepare("UPDATE slots SET outcome = ?, detail = ?, decided_ms = ? WHERE key = ?").bind(outcome, detail, now, key).run();
+}
+
+/** Re-claims a slot left as `from` (e.g. "retry"), with a new detail if given; returns false if another run took it first. */
+export async function reclaimSlot(db: D1Database, key: string, from: string, to: string, now: number, detail: string | null = null): Promise<boolean> {
+  const res = await db
+    .prepare("UPDATE slots SET outcome = ?, detail = COALESCE(?, detail), decided_ms = ? WHERE key = ? AND outcome = ?")
+    .bind(to, detail, now, key, from)
+    .run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+export async function recentSlots(db: D1Database, limit: number): Promise<SlotRow[]> {
+  const { results } = await db.prepare("SELECT * FROM slots ORDER BY at_ms DESC LIMIT ?").bind(limit).all<SlotRow>();
+  return results;
+}
+
+/** Drops old rows; cheap enough to run every tick. */
+export async function prune(db: D1Database, now: number): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE at_ms < ?").bind(now - EVENTS_KEEP_MS),
+    db.prepare("DELETE FROM observations WHERE at_ms < ?").bind(now - OBSERVATIONS_KEEP_MS),
+    db.prepare("DELETE FROM slots WHERE at_ms < ?").bind(now - SLOTS_KEEP_MS),
+    db.prepare("DELETE FROM auth_budget WHERE day < ?").bind(new Date(now - 7 * 86_400_000).toISOString().slice(0, 10)),
+  ]);
+}
+
+// ---- one start at a time ----
+//
+// A start is checked for 25 s (a request) or 100 s (the cron), so another request or a cron run may come
+// meanwhile. The "start_in_progress" row tells them; a stop deletes it, and the start then sends nothing
+// more. Every step is one statement, so there is no moment in which a stop could be missed.
+
+const MINE = "EXISTS (SELECT 1 FROM settings WHERE key = 'start_in_progress' AND json_extract(value, '$.id') = ?)";
+
+/** Returns false when another start is in progress. A row left by a run that was cut off counts until `untilMs`. */
+export async function claimStart(db: D1Database, row: StartInProgress, now: number): Promise<boolean> {
+  const res = await db
+    .prepare(
+      "INSERT INTO settings (key, value, updated_ms) VALUES ('start_in_progress', ?, ?) " +
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms WHERE json_extract(settings.value, '$.untilMs') <= ?",
+    )
+    .bind(JSON.stringify(row), now, now)
+    .run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+/**
+ * Why nothing more may be sent for the start `id`, or null. "stopped": a stop ended its claim; a row that is gone
+ * never comes back, because a new start has its own id. "off": the automation is off, or was turned off and on again
+ * after `slotMs`. That ends its own starts only, those with a `slotMs`.
+ */
+export async function whyCancelled(db: D1Database, id: string, slotMs?: number): Promise<"stopped" | "off" | null> {
+  const row = await db.prepare(`SELECT (SELECT value FROM settings WHERE key = 'config') AS config WHERE ${MINE}`).bind(id).first<{ config: string | null }>();
+  if (!row) return "stopped";
+  const { enabled, turnedOnMs } = JSON.parse(row.config ?? "{}") as { enabled?: boolean; turnedOnMs?: number };
+  return slotMs !== undefined && (enabled === false || slotMs < (turnedOnMs ?? 0)) ? "off" : null;
+}
+
+/** Writes the setting (or deletes it, for null), unless a stop ended the claim `id`: nothing changes then. */
+export async function putClaimed(db: D1Database, id: string, key: "pending_start" | "pending_restore", value: unknown, now: number): Promise<void> {
+  if (value === null) {
+    await db.prepare(`DELETE FROM settings WHERE key = ? AND ${MINE}`).bind(key, id).run();
+    return;
+  }
+  await db
+    .prepare(
+      `INSERT INTO settings (key, value, updated_ms) SELECT ?, ?, ? WHERE ${MINE} ` +
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms",
+    )
+    .bind(key, JSON.stringify(value), now, id)
+    .run();
+}
+
+export async function releaseStart(db: D1Database, id: string): Promise<void> {
+  await db.prepare("DELETE FROM settings WHERE key = 'start_in_progress' AND json_extract(value, '$.id') = ?").bind(id).run();
+}
+
+/**
+ * The owner stops the robot: neither the start being checked now nor the one waiting for a re-send goes on. The
+ * time is kept for the scheduled cleans that are not decided yet (handleSlot). One batch, so a start that begins
+ * right after it already sees the time.
+ */
+export async function cancelStart(db: D1Database, now: number): Promise<void> {
+  await db.batch([settingWrite(db, "last_stop_ms", now, now), db.prepare("DELETE FROM settings WHERE key IN ('start_in_progress', 'pending_start')")]);
+}
+
+/**
+ * The same stop (or the automation turned off) for the automatic dry clean of a scheduled slot: one that did not go out is not tried again.
+ * A run that is sending it now writes its own outcome; one that was cut off never does ("starting"). Slots from
+ * before `sinceMs` are over anyway. Returns the local times of those whose next try was announced in the history.
+ */
+export async function cancelSlotRetry(db: D1Database, sinceMs: number, why: string): Promise<string[]> {
+  const give = (from: string) =>
+    db.prepare("UPDATE slots SET outcome = 'dry_cancelled', detail = ? WHERE outcome = ? AND at_ms >= ? RETURNING key").bind(why, from, sinceMs);
+  const [retry] = await db.batch<Pick<SlotRow, "key">>([give("retry"), give("starting")]);
+  return retry!.results.map((r) => r.key.slice(r.key.indexOf("T") + 1)).sort(); // the key is "2026-12-12T10:00"
+}
+
+/** Is a start being checked now, or waiting to be confirmed or sent again? One that was stopped by hand (`ran`) is over. */
+export async function startWaits(db: D1Database, now: number): Promise<boolean> {
+  const row = await db
+    .prepare(
+      "SELECT 1 AS hit FROM settings WHERE (key = 'pending_start' AND json_extract(value, '$.ran') IS NULL) " +
+        "OR (key = 'start_in_progress' AND json_extract(value, '$.restore') IS NULL AND json_extract(value, '$.untilMs') > ?) LIMIT 1",
+    )
+    .bind(now)
+    .first();
+  return row !== null;
+}
+
+// ---- another robot ----
+
+/** Everything in the settings that belongs to one robot; the automation's own settings stay. */
+const ROBOT_SETTINGS = ["start_in_progress", "pending_start", "pending_restore", "last_faults", "rooms", "rooms_map_attempt", "room_aliases", "robot_schedule_raw", "robot_schedule_read_ms", "odd_seen_ms", "last_stop_ms", "hand_stop_ms"];
+
+/**
+ * A new login picked another robot: what was read from or left to do on the old one must not reach the
+ * new one. The times of the wet cleans were the old robot's, so the automation waits for a confirmation.
+ */
+export async function forgetRobot(db: D1Database, now: number): Promise<void> {
+  await db.batch([
+    db.prepare(`DELETE FROM settings WHERE key IN (${ROBOT_SETTINGS.map(() => "?").join(", ")})`).bind(...ROBOT_SETTINGS),
+    db.prepare("DELETE FROM observations"),
+  ]);
+  await putSetting(db, "robot_schedule_changed_ms", now, now);
+  await addEvent(
+    db,
+    now,
+    "robot_changed",
+    "Another robot was connected. The saved state of the previous one was deleted; if any settings are still changed on it, check them in Mi Home. Confirm the time of the wet clean (set_auto_dry): until then no dry clean will start instead of it.",
+  );
+}

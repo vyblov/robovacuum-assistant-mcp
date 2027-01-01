@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RoboVacuum Assistant</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17181b" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Vacuum">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/panel.css">
+<script src="/map.js" defer></script>
+<script src="/panel.js" defer></script>
+</head>
+<body>
+<div id="app" hidden>
+<header><div class="in">
+  <div class="top"><b>RoboVacuum Assistant</b>
+    <button class="link" id="lang">Українською</button>
+    <button class="link" id="out" data-uk="Вийти">Sign out</button></div>
+  <div class="now">
+    <svg viewBox="0 0 76 76" aria-hidden="true"><path d="M8 60h60" stroke="#17181c" stroke-width="2.5" stroke-linecap="round"/><g id="dock"><path d="M50 60V21a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5v39z" fill="#fff" stroke="#17181c" stroke-width="2.5" stroke-linejoin="round"/><path d="M55 25h8" stroke="#17181c" stroke-width="2.5" stroke-linecap="round"/></g><g id="bot"><path d="M20 43v-3a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3z" fill="#17181c"/><path d="M8 57v-8a6 6 0 0 1 6-6h28a6 6 0 0 1 6 6v8z" fill="#fff" stroke="#17181c" stroke-width="2.5" stroke-linejoin="round"/><circle id="led" cx="15" cy="50" r="2.6" fill="#1557e0"/></g></svg>
+    <div aria-live="polite"><h1 id="head"></h1><p id="sub" class="soft"></p><p id="fault" class="warn" hidden></p><button type="button" class="link" id="again" data-load="state" data-uk="Спробувати ще" hidden>Try again</button></div>
+    <div class="acts" id="acts"></div>
+  </div></div>
+  <div class="facts"><dl class="in" id="facts"></dl></div>
+</header>
+
+<div class="note" id="note" hidden><div class="in"><p id="note-tz" class="warn" hidden></p><p id="note-text"></p></div></div>
+
+<main class="in">
+  <form id="clean">
+    <section id="map-box" class="map" hidden><h2 data-uk="Карта">Map</h2>
+      <svg id="map" role="img" hidden></svg>
+      <p id="map-where"></p><p id="map-hint" class="soft"></p><button type="button" class="link" id="map-again" data-load="map" data-uk="Спробувати ще" hidden>Try again</button></section>
+    <h2 data-uk="Нове прибирання">New clean</h2>
+    <fieldset><legend data-uk="Вид">Type</legend><div class="opts" id="mode"></div></fieldset>
+    <fieldset><legend data-uk="Де">Where</legend><div class="opts" id="rooms"></div></fieldset>
+    <fieldset><legend data-uk="Всмоктування">Suction</legend><div class="opts" id="suction"></div></fieldset>
+    <fieldset id="water-set"><legend data-uk="Вода">Water</legend><div class="opts" id="water"></div></fieldset>
+    <fieldset id="passes-set"><legend data-uk="Проходи">Passes</legend><div class="opts" id="passes"></div></fieldset>
+    <fieldset id="carpets-set"><label class="sw"><input type="checkbox" id="carpets"><span><span class="lab" data-uk="Не чіпати килими">Leave the carpets alone</span><small class="soft" data-uk="На справжньому килимі це ще ніхто не перевіряв.">Nobody has checked this on a real carpet yet.</small></span></label></fieldset>
+    <small class="soft" data-uk="Після прибирання повернуться звичайні налаштування робота.">After the clean, the robot's usual settings come back.</small>
+    <div class="bar"><p id="sum"></p><span id="halt" hidden></span><button type="button" class="go" id="start" data-uk="Почати">Start</button></div>
+  </form>
+  <div class="side">
+    <section><h2 data-uk="База і робот">Dock and robot</h2><div class="two" id="dockb"></div></section>
+    <section><h2 data-uk="Знос деталей">Parts wear</h2><div id="parts"></div></section>
+  </div>
+</main>
+
+<section class="auto"><form class="in" id="autof">
+  <div><h2 id="auto-h" data-uk="Сухе замість пропущеного вологого">Dry clean instead of a missed wet one</h2>
+    <p class="soft" data-uk="Якщо вологе прибирання за розкладом не почалося, наприклад через порожній бак, програма запустить сухе по всій квартирі.">If a scheduled wet clean did not start, for example because the tank is empty, the program starts a dry clean of the whole home.</p></div>
+  <div>
+    <p id="tz-bad" class="warn" hidden></p>
+    <p id="confirm-times" class="warn" hidden data-uk="Розклад у самому роботі змінився. Перевірте час і натисніть «Зберегти»: доти сухе саме не запуститься.">The robot's own schedule has changed. Check the times and press Save: until then no dry clean starts by itself.</p>
+    <fieldset><label class="sw"><input type="checkbox" role="switch" id="auto-on" aria-labelledby="auto-h" aria-describedby="auto-word"><span class="lab" id="auto-word"></span></label></fieldset>
+    <fieldset><legend data-uk="Вологе прибирання в Mi Home починається о">Wet cleans in Mi Home start at</legend><div class="times"><span id="times" class="times"></span><input type="time" id="newtime" value="18:00" aria-label="Time"><button type="button" id="addtime" data-uk="Додати">Add</button></div><small id="zone" class="soft"></small></fieldset>
+    <fieldset><legend data-uk="Дні">Days</legend><div class="opts" id="days"></div></fieldset>
+    <div class="row"><label><span data-uk="Запускати сухе">Start a dry clean</span><select id="trigger"></select></label><label><span data-uk="Перевіряти через">Check after</span><select id="wait"></select></label></div>
+    <div class="save"><button class="go" id="save" data-uk="Зберегти">Save</button><p id="unsaved" role="status"></p></div><p id="next" class="soft"></p>
+  </div>
+</form></section>
+
+<section class="in hist"><h2 data-uk="Історія">History</h2><ol id="hist"></ol></section>
+</div>
+
+<div class="login" id="login" hidden><form id="loginf">
+  <h1 data-uk="Вхід">Sign in</h1>
+  <button type="button" class="go" id="with-github" data-uk="Увійти через GitHub" hidden>Sign in with GitHub</button>
+  <button type="button" class="go" id="with-google" data-uk="Увійти через Google" hidden>Sign in with Google</button>
+  <div class="pw" id="with-password">
+  <p data-uk="Пароль програма показала під час встановлення.">The program showed the password when you installed it.</p>
+  <input type="text" name="username" autocomplete="username" value="owner" hidden>
+  <label><span class="lab" data-uk="Пароль">Password</span><input type="password" id="pass" autocomplete="current-password"></label>
+  <button class="go" data-uk="Увійти">Sign in</button>
+  </div>
+  <p id="login-msg" class="warn" role="alert" hidden></p>
+</form></div>
+
+<!-- AGPL-3.0: whoever uses the program over the network is offered its source. A changed version must link to its own. -->
+<footer class="in foot soft">© 2026 Oleksandr Vyblov · AGPL-3.0 · <a href="https://github.com/vyblov/robovacuum-assistant-mcp" target="_blank" rel="noopener noreferrer" data-uk="Код програми">Source code</a></footer>
+
+<dialog id="ask" aria-labelledby="ask-h" aria-describedby="ask-p"><h2 id="ask-h"></h2><p id="ask-p"></p><div><button class="go" id="ask-yes"></button><button id="ask-no" data-uk="Скасувати" autofocus>Cancel</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "name": "robovacuum-assistant",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "demo": "wrangler d1 migrations apply robovacuum-assistant-demo --local --force -c demo/wrangler.jsonc && wrangler dev -c demo/wrangler.jsonc",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "local": "npm run build && node --experimental-strip-types local/server.ts",
+    "local:password": "node --experimental-strip-types local/server.ts --new-password",
+    "login": "node --experimental-strip-types scripts/xiaomi-login.ts",
+    "connection": "node --experimental-strip-types scripts/connection.ts",
+    "password": "node --experimental-strip-types scripts/password.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p local",
+    "test": "vitest run",
+    "test:page": "node --test test/panel-page.test.mjs",
+    "test:local": "npm run build && node --experimental-strip-types --test local/robot.test.ts local/server.test.ts local/login.test.ts",
+    "types": "wrangler types --strict-vars=false",
+    "models": "node --experimental-strip-types scripts/build-models.ts",
+    "db:migrate:local": "wrangler d1 migrations apply robovacuum-assistant-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply robovacuum-assistant-db --remote",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "miniflare": "5.20261208.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "typescript": "~5.9.3",
+    "vitest": "~4.1.12",
+    "wrangler": "^4.173.1"
+  },
+  "overrides": {
+    "js-base64": "3.9.8",
+    "ws": "8.23.4"
+  }
+}

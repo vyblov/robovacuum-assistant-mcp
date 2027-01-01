@@ -1,0 +1,13 @@
+# Only what the image needs: secrets and local data must never get into it.
+*
+!LICENSE
+!worker/package.json
+!worker/package-lock.json
+!worker/.npmrc
+!worker/tsconfig.json
+!worker/wrangler.jsonc
+!worker/local
+!worker/scripts
+!worker/src
+!worker/migrations
+!worker/public

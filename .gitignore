@@ -1,0 +1,16 @@
+# Xiaomi session, keys and other secrets: never commit
+.secrets/
+
+# Worker
+worker/node_modules/
+worker/.wrangler/
+worker/demo/.wrangler/
+worker/dist/
+worker/.dev.vars
+worker/.dev.vars.*
+!worker/.dev.vars.example
+
+# .env files in any folder: wrangler and the test plugin read worker/.env* (API tokens, secrets)
+.env
+.env.*
+!.env.example

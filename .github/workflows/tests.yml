@@ -1,0 +1,61 @@
+# Runs on every push to main and on every pull request. It needs no secrets, no Xiaomi account and no robot:
+# the tests use a simulated one.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # wrangler, which builds the program, sends no usage statistics to Cloudflare then.
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  tests:
+    name: Node.js ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version that package.json allows, and the one in the Dockerfile.
+        node: ["22.19", "24"]
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:page
+      - run: npm run test:local
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start with compose.yaml
+        run: docker compose up --detach --build
+        env:
+          TIMEZONE: Europe/Berlin
+      - name: The panel answers
+        run: |
+          for _ in $(seq 30); do
+            if curl -fsS http://localhost:8787/ | grep -q "<title>RoboVacuum Assistant</title>"; then exit 0; fi
+            sleep 1
+          done
+          docker ps --all
+          docker logs --tail 50 robovacuum-assistant
+          exit 1
