@@ -11,10 +11,10 @@ export type HaltCommand = "stop" | "pause" | "dock";
 
 /**
  * The owner's last stop, pause or "to the dock". The row is there only while nothing newer has gone to the robot: a
- * start and "resume" delete it. `starting`: a start was on its way to the robot then. `again`: what the program
- * sent after it by itself, at most once.
+ * start and "resume" delete it. `id`: null when it was noted late (noteStop); nobody sends that one again. `starting`:
+ * a start was on its way to the robot then. `again`: when the program sent it once more by itself, at most once.
  */
-export type Halt = { id: string; command: HaltCommand; starting: number; again?: { command: "stop" | "dock"; ms: number } };
+export type Halt = { id: string | null; command: HaltCommand; starting: number; again?: number };
 
 /** So long the program looks at the robot after such a command. */
 export const HALT_LOOK_MS = 15_000;
@@ -262,19 +262,23 @@ export async function cancelStart(db: D1Database, now: number, halt: Pick<Halt, 
 }
 
 /**
- * Takes the right to send the last halting command once more, and returns what to send; null when it was sent again
- * already, or when something newer has gone to the robot. `id`: only if it is still this command. A pause becomes a
- * stop: it is not known what a second pause does.
+ * Takes the right to send the last halting command once more, and returns its row; null when it was sent again
+ * already, or when something newer has gone to the robot. `id`: only if it is still this command.
  */
-export async function takeHalt(db: D1Database, now: number, id: string | null): Promise<Required<Halt> | null> {
+export async function takeHalt(db: D1Database, now: number, id: string | null): Promise<Halt | null> {
   const row = await db
     .prepare(
-      "UPDATE settings SET value = json_set(value, '$.again', json_object('command', iif(json_extract(value, '$.command') = 'dock', 'dock', 'stop'), 'ms', ?)) " +
+      "UPDATE settings SET value = json_set(value, '$.again', ?) " +
         "WHERE key = 'halt' AND json_extract(value, '$.again') IS NULL AND json_extract(value, '$.id') = COALESCE(?, json_extract(value, '$.id')) RETURNING value",
     )
     .bind(now, id)
     .first<{ value: string }>();
-  return row ? (JSON.parse(row.value) as Required<Halt>) : null;
+  return row ? (JSON.parse(row.value) as Halt) : null;
+}
+
+/** The second command did not go out, so the next look at the robot may send it. */
+export async function giveHaltBack(db: D1Database, { id }: Halt): Promise<void> {
+  await db.prepare("UPDATE settings SET value = json_remove(value, '$.again') WHERE key = 'halt' AND json_extract(value, '$.id') = ?").bind(id).run();
 }
 
 /** "Resume" is newer than the last stop, so that one is not sent again. Returns false, and changes nothing, while it is just being sent. */

@@ -401,7 +401,7 @@ export type Timing = {
   allowPaused?: boolean;
   /** Has the owner stopped the robot since this start began, or turned off the automation it belongs to? Asked before settings are written and right before every start command. */
   cancelled?: () => Promise<Cancelled | null>;
-  /** Called right before the first start command. */
+  /** Called when the first start command is about to go out; `cancelled` is asked once more after it. */
   sending?: () => Promise<void>;
   /** A stop came while a start command was on its way: sends that stop once more if it is needed, and returns what was sent. */
   stopAgain?: () => Promise<string | null>;
@@ -775,10 +775,11 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
   const rooms = req.rooms ?? [];
   const roomsArg = rooms.join(",");
   const recalled = (status: number | null, again: string | null = null): StartResult => ({ ...stopped("stopped"), modeChanged, sent: accepted, status, detail: recalledText(again) });
+  await t.sending?.();
+  // The last question before the command: whatever takes time between the two would let a stop go first and the start after it.
   if ((why = await cancelled())) return { ...stopped(why), modeChanged };
   // Minutes or hours late: the computer was asleep, or the cloud hung. Nobody expects the robot to set off now.
   if (t.now() > deadline + 60_000) return { ...refuse("The clean was not started: getting ready took too long. Try again."), modeChanged };
-  await t.sending?.();
   // The cloud takes the plain list; the robot itself was seen to take the tagged one. The other one is the second try.
   const roomInput: [unknown, unknown] = [roomsArg, { piid: ROOM_IDS_PIID, value: roomsArg }];
   if (client.direct) roomInput.reverse();
@@ -943,8 +944,9 @@ const notDone = (what: string, code: number) =>
 /**
  * `unconfirmed`: it was sent, and the robot may have obeyed. The rest is there only after stop, pause and dock, when the
  * program has looked at the robot (halt.ts). `obeyed`: what the robot showed (`status`) says so; null when it does not tell.
+ * `newer`: also after a "resume" that a stop overtook.
  */
-export type CommandResult = { ok: boolean; detail: string; unconfirmed?: boolean; obeyed?: boolean | null; status?: number | null; starting?: boolean; late?: boolean; newer?: boolean };
+export type CommandResult = { ok: boolean; detail: string; unconfirmed?: boolean; obeyed?: boolean | null; status?: number | null; starting?: boolean; again?: "stop" | "dock"; late?: boolean; newer?: boolean };
 const failedCommand = (what: string, code: number): CommandResult => ({ ok: false, detail: notDone(what, code), ...(code === MIOT.unconfirmed ? { unconfirmed: true } : {}) });
 
 export async function simpleCommand(client: MiotClient, command: SimpleCommand): Promise<CommandResult> {

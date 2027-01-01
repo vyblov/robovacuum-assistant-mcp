@@ -242,7 +242,8 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
     },
     ({ command }) =>
       guarded(async () => {
-        return runCommand(env.DB, deps, command);
+        const { status: _s, starting: _b, again: _a, late: _l, newer: _n, ...result } = await runCommand(env.DB, deps, command);
+        return result;
       }),
   );
 

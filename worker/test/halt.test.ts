@@ -4,7 +4,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Command, defaultDeps, type Deps, runCommand, startCleaning } from "../src/actions.ts";
 import { judgeHalt } from "../src/halt.ts";
-import { forgetRobot, getSetting, putSetting } from "../src/store.ts";
+import { cancelStart, claimStart, forgetRobot, getSetting, putSetting } from "../src/store.ts";
 import { Clock, events, FakeRobot, hookedDb, mcpDeps, resetDb } from "./helpers.ts";
 
 const T0 = Date.UTC(2026, 11, 12, 7, 30);
@@ -101,20 +101,38 @@ describe("after stop, pause and dock the program looks whether the robot obeys",
     expect(await command()).toMatchObject({ ok: true, obeyed: true });
   });
 
-  it("only the last look shows that the robot goes on: the stop is sent again, and the answer claims no result", async () => {
-    robot.status = 4;
-    robot.ignoreHalts = 1;
+  /** Which looks fail: the 1st, 2nd or 3rd, at 5, 10 and 15 s. */
+  const blind = (...failing: number[]) => {
     const getProps = robot.getProps.bind(robot);
     let looks = 0;
     robot.getProps = async (props) => {
-      if (++looks < 3) throw new Error("no answer");
+      if (failing.includes(++looks)) throw new Error("no answer");
       return getProps(props);
     };
+  };
+
+  it("the last look fails: that the robot still cleaned at 10 seconds is said, what it did before that is no answer", async () => {
+    robot.status = 16;
+    robot.ignoreHalts = 9;
+    blind(3);
+    expect(await command("pause")).toMatchObject({ ok: false, obeyed: false, status: 16 });
+    blind(2, 3);
+    expect(await command("pause")).toMatchObject({ ok: true, obeyed: null, status: null });
+    // Standing still at 10 seconds proves nothing either when a start is on its way.
+    robot.status = 9;
+    await startWaits();
+    blind(3);
+    expect(await command("pause")).toMatchObject({ obeyed: null, status: null, starting: true });
+  });
+
+  it("only the last look shows that the robot goes on: the stop is sent again, and the answer claims no result", async () => {
+    robot.status = 4;
+    robot.ignoreHalts = 1;
+    blind(1, 2);
     const r = await command();
-    expect(looks).toBe(3);
     expect(stops()).toHaveLength(2);
     expect(r).toMatchObject({ ok: false, obeyed: false, late: true });
-    expect(r.detail).toContain('the program has just sent "stop the clean" after it and has not looked since. Look at the robot');
+    expect(r.detail).toContain('the program has just sent "stop the clean" after it and has not seen the robot since. Look at the robot');
     expect((await events())[0]!.message).not.toContain("Now:");
   });
 
@@ -129,8 +147,10 @@ describe("after stop, pause and dock the program looks whether the robot obeys",
     robot.ignoreHalts = 9;
     const r = await command("dock");
     expect(r).toMatchObject({ ok: false, obeyed: false, status: 5 });
-    expect(r.detail).toContain("has not set off to the dock");
+    expect(r.detail).toMatch(/has not set off to the dock \(now: paused\)\.$/);
     expect(robot.log).toEqual([SENT.dock]);
+    robot.status = 1; // shown on the dock, and by a robot that was stopped on the floor
+    expect((await command("dock")).detail).toMatch(/has not set off to the dock \(now: .*\)\. It may be on the dock already\.$/);
   });
 
   it("refused, or the robot is offline: said at once, without looking", async () => {
@@ -143,12 +163,48 @@ describe("after stop, pause and dock the program looks whether the robot obeys",
     expect([...robot.asked]).toEqual([]);
   });
 
+  for (const [what, fail] of [["does not leave", () => Promise.reject(new Error("no network"))], ["is refused", () => ({ code: -704042011 })]] as const) {
+    it(`a second stop that ${what} is not told as sent, and the next look sends it`, async () => {
+      for (const failures of [1, 2]) {
+        await resetDb();
+        robot = new FakeRobot();
+        robot.status = 4;
+        robot.ignoreHalts = 1;
+        const sentMs: number[] = [];
+        const began = clock.t;
+        const action = robot.action.bind(robot);
+        robot.action = async (...a) => {
+          sentMs.push(clock.t - began);
+          return sentMs.length > 1 && sentMs.length <= 1 + failures ? fail() : action(...a);
+        };
+        const r = await command();
+        expect(sentMs).toEqual([0, 10_000, 15_000]);
+        expect(r.detail.includes("sent \"stop the clean\"")).toBe(failures === 1);
+        expect(await events()).toHaveLength(failures === 1 ? 1 : 0);
+        expect(robot.status).toBe(failures === 1 ? 2 : 4);
+      }
+    });
+  }
+
+  it("the database fails during one look: that is no newer command", async () => {
+    robot.status = 4;
+    robot.haltLag = 1;
+    const db = hookedDb(async (ask) => (clock.t === T0 + 5000 ? Promise.reject(new Error("D1_ERROR")) : ask()));
+    const r = await runCommand(db, mcpDeps(robot, clock), "stop");
+    expect(r).toMatchObject({ ok: true, obeyed: true, status: 2 });
+    expect(r.newer).toBeUndefined();
+  });
+
   it("without the database there is no second stop: nobody knows what the owner did since", async () => {
     robot.status = 16;
     robot.ignoreHalts = 9;
     const broken = hookedDb(async () => Promise.reject(new Error("D1_ERROR")));
     expect(await runCommand(broken, mcpDeps(robot, clock), "stop")).toMatchObject({ ok: false, obeyed: false });
     expect(stops()).toHaveLength(1);
+    // "Resume" goes out as well.
+    robot.status = 5;
+    expect(await runCommand(broken, mcpDeps(robot, clock), "resume")).toMatchObject({ ok: true });
+    expect(robot.status).toBe(16);
   });
 
   it("a computer that slept meanwhile sends no stop from before", async () => {
@@ -219,6 +275,8 @@ describe("a start was on its way when the stop came", () => {
     });
     expect(second).toMatchObject({ obeyed: true, starting: true });
     expect(first).toMatchObject({ obeyed: null, newer: true });
+    clock.advance(MIN);
+    expect((await command()).starting).toBeUndefined(); // much later that start is over
   });
 });
 
@@ -250,7 +308,7 @@ describe("something newer comes while the program looks", () => {
   });
 
   for (const [what, go, says] of [
-    ["a start", async () => (await start({ mode: "dry" })).detail, "sending a stop once more"],
+    ["a start", async () => (await start({ mode: "dry" })).detail, "The clean was not started: the stop is just being sent once more. Try again in a few seconds."],
     ["'resume'", async () => (await command("resume")).detail, 'The stop is just being sent once more. Say "resume" again in a few seconds.'],
   ] as const) {
     it(`${what} while the second stop is on its way waits: the cloud could deliver that stop last`, async () => {
@@ -271,6 +329,23 @@ describe("something newer comes while the program looks", () => {
     });
   }
 
+  for (const [what, go] of [
+    ["a start is getting ready", () => claimStart(env.DB, { id: "new", untilMs: clock.t + MIN }, clock.t)],
+    ["one more stop has come", () => cancelStart(env.DB, clock.t, { id: "new", command: "stop" })],
+  ] as const) {
+    it(`${what} while the robot answers the look at 10 seconds: this stop is not sent again`, async () => {
+      robot.status = 4;
+      robot.ignoreHalts = 9;
+      const getProps = robot.getProps.bind(robot);
+      robot.getProps = async (props) => {
+        if (clock.t === T0 + 10_000) await go();
+        return getProps(props);
+      };
+      await command();
+      expect(stops()).toHaveLength(1);
+    });
+  }
+
   it("a login with another robot: that one gets no stop that was meant for the old one", async () => {
     robot.status = 4;
     robot.ignoreHalts = 1;
@@ -288,16 +363,18 @@ describe("something newer comes while the program looks", () => {
 
 /**
  * Several requests at once, with the real timers of the program but on a clock of its own: it goes on to the next timer
- * only when nobody asks the database any more. `plan`: what begins after how many milliseconds. Returns the answers, and
- * when each of them came.
+ * only when nobody asks the database any more. `plan`: what begins after how many milliseconds. `around`: in the way of
+ * every question to the database. Returns the answers, and when each of them came.
  */
-async function atTheSameTime<T>(plan: [number, (db: D1Database, deps: Deps) => Promise<T>][]): Promise<{ answer: T; ms: number }[]> {
+async function atTheSameTime<T>(plan: [number, (db: D1Database, deps: Deps) => Promise<T>][], around: Parameters<typeof hookedDb>[0] = (ask) => ask()): Promise<{ answer: T; ms: number }[]> {
   const turn = setTimeout.bind(globalThis);
   let asking = 0;
-  const db = hookedDb(async (ask) => {
-    asking++;
-    return ask().finally(() => asking--);
-  });
+  const db = hookedDb((ask) =>
+    around(async () => {
+      asking++;
+      return ask().finally(() => asking--);
+    }),
+  );
   vi.useFakeTimers({ now: T0, toFake: ["setTimeout", "clearTimeout", "Date"] });
   const deps = { ...defaultDeps(env), client: robot };
   const out: { answer: T; ms: number }[] = [];
@@ -332,7 +409,8 @@ describe("with real waiting", () => {
       robot.getProps = async (props) => (await slowly(looks++ < quick ? 300 : 14_900), getProps(props));
       const [r] = await atTheSameTime([[0, stop]]);
       expect(r!.ms, `${quick}`).toBeLessThanOrEqual(35_000);
-      expect(r!.answer, `${quick}`).toMatchObject({ ok: false, obeyed: false });
+      // What a quick look saw after 5 seconds is no answer when the next one does not come back in time.
+      expect(r!.answer, `${quick}`).toMatchObject(quick === 1 ? { ok: true, obeyed: null } : { ok: false, obeyed: false });
       // A second stop that the answer would cut off is not sent; one that is on its way is told as that.
       expect([sent, r!.answer.late, (await events()).length], `${quick}`).toEqual(quick === 2 ? [2, true, 1] : [1, undefined, 0]);
       vi.useRealTimers();
@@ -347,6 +425,13 @@ describe("with real waiting", () => {
     const [r] = await atTheSameTime<unknown>([[0, stop], [60_000, async () => {}]]);
     expect(r).toMatchObject({ ms: 20_000, answer: { obeyed: null, status: null } });
     expect(stops()).toHaveLength(1);
+  });
+
+  it("a database that does not answer any more does not keep the answer back", async () => {
+    robot.status = 4;
+    const [r] = await atTheSameTime([[0, stop]], (ask) => (now() < 4000 ? ask() : new Promise(() => {})));
+    expect(r!.answer).toMatchObject({ ok: true, obeyed: true });
+    expect(r!.ms).toBeLessThanOrEqual(15_000);
   });
 
   it("one start and two stops: only the newest looks, so the robot is not asked more often than every 4 seconds", async () => {
@@ -371,18 +456,81 @@ describe("with real waiting", () => {
     expect(await events()).toEqual([{ kind: "stop_repeated", message: 'The robot was still cleaning after the command "to the dock", so the program sent it once more. Now: going to the dock.' }]);
   });
 
-  /** A start that needs 7 s to reach the robot, and its answer 1 s more; `c` comes after 2 s. */
-  function overtaken(c: Halting) {
+  it("the program has sent a stop again, and then the owner says 'resume': the history tells of that stop all the same", async () => {
+    robot.status = 16;
+    robot.ignoreHalts = 1;
+    const [first] = await atTheSameTime([[0, stop], [11_500, (db, deps) => runCommand(db, deps, "resume")]]);
+    expect(first!.answer).toMatchObject({ newer: true });
+    expect(robot.log).toEqual([SENT.stop, SENT.stop, "action 2.8 []"]);
+    expect(await events()).toEqual([{ kind: "stop_repeated", message: 'The robot was still cleaning after the command "stop the clean", so the program sent it once more.' }]);
+  });
+
+  /** So long a command (by its number) needs to reach the robot, and its answer to come back. */
+  function takes(times: Record<number, [number, number]>) {
     const action = robot.action.bind(robot);
     robot.action = async (siid, aiid, input) => {
-      if (aiid !== 1) return action(siid, aiid, input);
-      await slowly(7000);
+      const [there, back] = times[aiid] ?? [0, 0];
+      if (there) await slowly(there);
       const answer = await action(siid, aiid, input);
-      await slowly(1000);
+      if (back) await slowly(back);
       return answer;
     };
+  }
+
+  /** A start that needs 7 s to reach the robot, and its answer 1 s more; `c` comes after 2 s. */
+  function overtaken(c: Halting) {
+    takes({ 1: [7000, 1000] });
     return atTheSameTime<unknown>([[0, (db, deps) => startCleaning(db, deps, { mode: "wet" })], [2000, (db, deps) => runCommand(db, deps, c)]]);
   }
+
+  for (const [what, go, back, ends] of [
+    ["'resume'", (db: D1Database, deps: Deps) => runCommand(db, deps, "resume"), 0, 16],
+    ["a start", (db: D1Database, deps: Deps) => startCleaning(db, deps, { mode: "dry" }), 0, 4],
+    ["a start that the cloud has not answered yet", (db: D1Database, deps: Deps) => startCleaning(db, deps, { mode: "dry" }), 10_000, 4],
+  ] as const) {
+    it(`the database fails when the stop comes and is back when the cloud answers it: ${what} given in between is not stopped`, async () => {
+      robot.status = 16;
+      takes({ 2: [500, 8000], 1: [0, back] });
+      await atTheSameTime<unknown>([[0, stop], [3000, go]], (ask) => (now() < 100 ? Promise.reject(new Error("D1_ERROR")) : ask()));
+      expect(stops()).toHaveLength(1);
+      expect(robot.status).toBe(ends);
+    });
+  }
+
+  for (const [what, toRobot, lost] of [["after the stop was answered", 7000, false], ["while the stop still looks", 4000, false], ["and its answer is lost", 7000, true]] as const) {
+    it(`a stop that overtakes "resume" is sent again: it arrives ${what}`, async () => {
+      for (const c of ["stop", "dock", "pause"] as const) {
+        await resetDb();
+        robot = new FakeRobot();
+        robot.status = 5;
+        if (lost) robot.unclearActions.set("2.8", "throw");
+        takes({ 8: [toRobot, 1000] });
+        const [resumed, halted] = await atTheSameTime<unknown>([[0, (db, deps) => runCommand(db, deps, "resume")], [2000, (db, deps) => runCommand(db, deps, c)]]);
+        const name = { stop: "stop the clean", dock: "to the dock", pause: "pause" }[c];
+        const again = c === "dock" ? "to the dock" : "stop the clean";
+        expect(robot.log).toEqual([SENT[c], "action 2.8 []", c === "dock" ? SENT.dock : SENT.stop]);
+        const says = `The command "${name}" came while "resume" was on its way to the robot, so the program sent "${again}" after "resume".`;
+        expect(resumed!.answer).toMatchObject({ ok: false, newer: true, detail: `${says} If the robot goes on all the same, say "stop" again.` });
+        expect(await events()).toEqual([{ kind: "stop_repeated", message: says }]);
+        expect(halted!.answer).toMatchObject({ ok: true, obeyed: true });
+        if (toRobot === 4000) expect(halted!.answer).toMatchObject({ detail: expect.stringContaining(`"Resume" was on its way, so the program sent "${again}"`) });
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it("a 'resume' that was refused, or went straight to the robot, is followed by no second stop", async () => {
+    for (const direct of [false, true]) {
+      robot = new FakeRobot();
+      robot.status = 5;
+      if (direct) (robot as { direct?: boolean }).direct = true;
+      else robot.refuseActions.add("2.8");
+      takes({ 8: [1000, 1000] });
+      await atTheSameTime<unknown>([[0, (db, deps) => runCommand(db, deps, "resume")], [1500, stop]]); // after it had arrived
+      expect(stops()).toHaveLength(1);
+      vi.useRealTimers();
+    }
+  });
 
   it("the start that was overtaken sends the stop again while the stop still looks: the answer to the stop says so", async () => {
     for (const [c, says] of [["stop", 'sent "stop the clean" once more'], ["pause", 'sent "stop the clean" after it']] as [Halting, string][]) {
@@ -400,6 +548,19 @@ describe("with real waiting", () => {
     robot.ignoreHalts = 9;
     const [, halted] = await overtaken("stop");
     expect(robot.log).toEqual([SENT.stop, "action 2.1 []", SENT.stop]);
-    expect(halted!.answer).toMatchObject({ ok: false, obeyed: false, status: 16 });
+    expect(halted!.answer).toMatchObject({ ok: false, obeyed: false, status: 16, detail: expect.stringContaining('A start was on its way, so the program sent "stop the clean" once more, but') });
+    expect(await events()).toEqual([{ kind: "stop_repeated", message: expect.stringContaining("came while the start was on its way to the robot") }]);
+  });
+
+  it("the start could not send the stop again: the look does it", async () => {
+    const action = robot.action.bind(robot);
+    robot.action = async (...a) => {
+      if (a[1] === 2 && stops().length === 1 && now() < 10_000) throw new Error("no network");
+      return action(...a);
+    };
+    const [begun, halted] = await overtaken("stop");
+    expect(robot.log).toEqual([SENT.stop, "action 2.1 []", SENT.stop]);
+    expect(begun!.answer).toMatchObject({ result: "cancelled", detail: expect.stringContaining("It had been sent already.") });
+    expect(halted!.answer).toMatchObject({ ok: true, obeyed: true, detail: expect.stringContaining("The robot was still cleaning, so the program sent") });
   });
 });

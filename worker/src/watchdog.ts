@@ -37,13 +37,12 @@ import {
   updateSlot,
   whyCancelled,
 } from "./store.ts";
-import { haltAgain } from "./halt.ts";
+import { haltAfter } from "./halt.ts";
 import { homeZone, timeZoneText } from "./time.ts";
 import {
   ACTIVE,
   CANCELLED_TEXT,
   CLEANING,
-  COMMAND_TEXT,
   DOCKED_IDLE,
   FLOOR,
   faultText,
@@ -246,17 +245,11 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
   /** Of the automation's own start: nothing more is sent for it once the automation is turned off. */
   let slotMs: number | undefined;
   const cancelled = () => whyCancelled(db, id, slotMs);
-  /** Two requests to the cloud may arrive in either order. Straight to the robot one queue keeps the order (local/robot.ts). */
-  const stopAgain = async () => {
-    const halt = client.direct ? null : await haltAgain(db, client, t.now).catch(() => null);
-    if (!halt) return null;
-    const again = COMMAND_TEXT[halt.again.command];
-    // The cron writes its own line about its starts.
-    if (!retry && slotMs === undefined) await addEvent(db, t.now(), "stop_repeated", `The command "${COMMAND_TEXT[halt.command]}" came while a start was on its way to the robot, so the program sent "${again}" after the start.`).catch(() => {});
-    return again;
-  };
+  // The cron writes its own line about its starts.
+  const stopAgain = async () => (await haltAfter(db, client, t.now, "the start", !retry && slotMs === undefined))?.again ?? null;
   if (!(await claimStart(db, { id, untilMs: t.now() + t.timeoutMs + START_IN_PROGRESS_EXTRA_MS }, t.now()))) {
-    return { ...nothing, outcome: "busy", detail: 'The clean was not started: another start is being sent right now, and it is not clear yet whether the robot has moved, or the program is just putting settings back after a clean or sending a stop once more. Wait half a minute (up to two minutes if the automation is starting a dry clean) or say "stop" first.' };
+    if ((await getSetting<StartInProgress>(db, "start_in_progress"))?.halt) return { ...nothing, outcome: "busy", detail: "The clean was not started: the stop is just being sent once more. Try again in a few seconds." };
+    return { ...nothing, outcome: "busy", detail: 'The clean was not started: another start is being sent right now, and it is not clear yet whether the robot has moved, or the program is just putting settings back after a clean. Wait half a minute (up to two minutes if the automation is starting a dry clean) or say "stop" first.' };
   }
   try {
     if (retry) {

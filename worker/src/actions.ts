@@ -3,7 +3,7 @@
 import { forModel, needProfile, profileOf, unsupportedText, untestedNote } from "./models.ts";
 import { listRooms, type Room, resolveRooms } from "./rooms.ts";
 import { type AutoDryConfig, getConfig, markAddedSlots, saveConfig } from "./schedule.ts";
-import { haltResult, seeHalt } from "./halt.ts";
+import { haltAfter, haltResult, seeHalt } from "./halt.ts";
 import { clientFromEnv, type MiotClient } from "./session.ts";
 import { addEvent, cancelSlotRetry, cancelStart, endHalt, getSetting, type Halt, startWaits } from "./store.ts";
 import { normalizeTime } from "./time.ts";
@@ -206,7 +206,7 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
   // In the no-water error the kept history tells whether the robot is on the dock.
   const dockBefore = (live: JobMark) => lastPlaceIsDock(db, deps.now(), live);
   if (command === "empty_dust") return emptyDust(client, dockBefore);
-  const halt = command === "stop" || command === "dock" || command === "pause" ? { id: crypto.randomUUID(), command } : null;
+  const halt = command === "stop" || command === "dock" || command === "pause" ? { id: crypto.randomUUID() as string | null, command } : null;
   /** See noteStop. */
   let starting: boolean | null = false;
   const note = async () => {
@@ -214,7 +214,10 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
   };
   /** Once the command is out, whatever became of it: the database may be back by now. Returns what the answer has to add. */
   const noteAgain = async () => {
-    if (starting === null) await note();
+    if (starting === null) {
+      if (halt) halt.id = null; // a start or "resume" that came meanwhile is newer: this stop is not sent after it
+      await note();
+    }
     return starting === null ? ` ${STOP_NOT_NOTED}` : "";
   };
   const mop = command in MOP_COMMAND;
@@ -231,11 +234,18 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
   try {
     // Stopping the pre-wash is a stop too, once the command really goes out. Noted before it, like the others:
     // the cloud may not answer although the robot obeys.
-    const res = mop ? await mopCommand(client, command as MopCommand, dockBefore, undefined, command === "stop_wash" ? note : undefined) : await simpleCommand(client, command as SimpleCommand);
+    const sending = mop ? mopCommand(client, command as MopCommand, dockBefore, undefined, command === "stop_wash" ? note : undefined) : simpleCommand(client, command as SimpleCommand);
+    if (command === "resume") {
+      // A stop may overtake it on its way through the cloud, like a start. Without an answer it may have arrived all the same.
+      const sent = await sending.catch(() => null);
+      const recalled = !sent || sent.ok || sent.unconfirmed ? await haltAfter(db, client, deps.now, '"resume"') : null;
+      if (recalled) return { ok: false, newer: true, detail: `${recalled.detail} If the robot goes on all the same, say "stop" again.` };
+    }
+    const res = await sending;
     const unsaved = await noteAgain();
     // Refused, or the robot is offline: that is said at once.
     if (!halt || !(res.ok || res.unconfirmed)) return { ...res, detail: res.detail + unsaved };
-    const r = haltResult(halt.command, res, await seeHalt(db, client, unsaved ? null : halt.id, halt.command, !!starting, deps));
+    const r = haltResult(halt.command, res, await seeHalt(db, client, halt.id, halt.command, !!starting, deps));
     return { ...r, detail: r.detail + unsaved };
   } catch (e) {
     const unsaved = await noteAgain();
