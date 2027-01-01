@@ -202,7 +202,7 @@ const STATE_PROPS: PropRef[] = [
   P.schedule,
 ];
 
-function num(v: unknown): number | null {
+export function num(v: unknown): number | null {
   if (v === undefined || v === null || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
@@ -213,7 +213,7 @@ function str(v: unknown): string | null {
   return typeof v === "string" ? v : JSON.stringify(v);
 }
 
-function valueOf(results: { siid: number; piid: number; code: number; value?: unknown }[], p: PropRef): unknown {
+export function valueOf(results: { siid: number; piid: number; code: number; value?: unknown }[], p: PropRef): unknown {
   const r = results.find((x) => Number(x.siid) === p.siid && Number(x.piid) === p.piid);
   return r && Number(r.code) === 0 ? r.value : undefined;
 }
@@ -377,12 +377,8 @@ export type StartResult = {
   notApplied: string[];
   /** The robot took the start, but runs in another mode than asked: the status that shows that mode. */
   wrongMode?: number;
-  /** The start was cancelled, but the robot is cleaning, or the dock still works on it and the robot may set off: the status. */
-  moving?: number;
   /** The robot started and has left the floor since, while the program was still looking at its mode. */
   gone?: boolean;
-  /** The last look at the robot told nothing, so `status` is from before it. */
-  unseen?: boolean;
 };
 
 export type Timing = {
@@ -405,6 +401,10 @@ export type Timing = {
   allowPaused?: boolean;
   /** Has the owner stopped the robot since this start began, or turned off the automation it belongs to? Asked before settings are written and right before every start command. */
   cancelled?: () => Promise<Cancelled | null>;
+  /** Called when the first start command is about to go out; `cancelled` is asked once more after it. */
+  sending?: () => Promise<void>;
+  /** A stop came while a start command was on its way: sends that stop once more if it is needed, and returns what was sent. */
+  stopAgain?: () => Promise<string | null>;
 };
 
 export type Cancelled = "stopped" | "off";
@@ -412,6 +412,13 @@ export const CANCELLED_TEXT: Record<Cancelled, string> = {
   stopped: "The start was cancelled: a stop command came while the program was sending the start and checking whether the robot had moved. The start will not be sent again.",
   off: "The start was cancelled: the automation was turned off. The start will not be sent again.",
 };
+
+/**
+ * A stop that came after a start command had left. Nobody looks at the robot for this start any more: the one who sent
+ * the stop does (seeHalt). `again`: the command that the program sent once more.
+ */
+export const recalledText = (again: string | null = null) =>
+  `${CANCELLED_TEXT.stopped} ${again ? `The stop may have reached the robot before the start, so the program sent "${again}" after the start.` : "It had been sent already."} If the robot sets off all the same, say "stop" again.`;
 
 /**
  * Floor statuses that match each mode. Any FLOOR status proves a start; another one only adds a
@@ -461,9 +468,9 @@ export function markChanged(before: JobMark | null, now: JobMark, timeCounts = t
 }
 
 /** Station work a wet start begins with (pre-wash, mop washing): the robot reacted, but has not started yet. */
-const STATION_START = [7, 12, 14] as const;
+export const STATION_START = [7, 12, 14] as const;
 /** On the way to the dock: after a start from the dock this means that somebody sent the robot home. */
-const HOMEWARD = [6, 13] as const;
+export const HOMEWARD = [6, 13] as const;
 
 /** What the robot showed before the command. faults: live faults (2.66), null when they did not read. */
 type Before = { status: number | null; config: string | null; faults: number[] | null };
@@ -474,10 +481,13 @@ type Before = { status: number | null; config: string | null; faults: number[] |
  * any once the robot is back in error or idle on the dock).
  * wrongMode: the mode the robot runs in instead of the requested one; `mode` when only 2.40 says so.
  */
-type Check = { ok: boolean; reacted: boolean; /** Reacted with station work. */ station: boolean; /** A new unfamiliar status was seen. */ odd: boolean; /** The status read and the dock was not busy: a second command disturbs nothing. */ free: boolean; /** It drove off and was stopped or sent home before it was seen on the floor. */ ran: boolean; status: number | null; wrongMode: { text: string; status: number; mode?: number } | null; faults: number[]; /** See StartResult. */ gone?: boolean; unseen?: boolean };
+type Check = { ok: boolean; reacted: boolean; /** Reacted with station work. */ station: boolean; /** A new unfamiliar status was seen. */ odd: boolean; /** The status read and the dock was not busy: a second command disturbs nothing. */ free: boolean; /** It drove off and was stopped or sent home before it was seen on the floor. */ ran: boolean; status: number | null; wrongMode: { text: string; status: number; mode?: number } | null; faults: number[]; /** See StartResult. */ gone?: boolean; /** The owner stopped the robot meanwhile, so the look ended. */ stopped?: boolean };
 
 /** The floor status this mode should show; empty (no wrong-mode note) for a model whose specification has none. */
 const expectedFloor = (p: Profile, mode: CleanMode) => FLOOR_FOR_MODE[mode].filter(p.hasStatus);
+
+/** From a stop on only the one who sent it looks at the robot (seeHalt), so that the robot is not asked twice as often. */
+const stopCame = async (t: Timing) => (await t.cancelled?.().catch(() => null)) === "stopped";
 
 async function waitForStart(client: MiotClient, req: StartRequest, before: Before, mark: JobMark, t: Timing, untilMs: number, last: Check): Promise<Check> {
   const rooms = req.rooms ?? [];
@@ -485,6 +495,7 @@ async function waitForStart(client: MiotClient, req: StartRequest, before: Befor
   const homeward = isIn(before.status, HOMEWARD);
   for (;;) {
     await t.sleep(Math.max(0, Math.min(t.pollMs, untilMs - t.now())));
+    if (await stopCame(t)) return { ...last, stopped: true };
     const props = [P.status, P.faultIds, P.area, P.time, ...(rooms.length ? [P.cleaningConfig] : [])];
     let r: { siid: number; piid: number; code: number; value?: unknown }[];
     try {
@@ -549,7 +560,6 @@ async function settleMode(client: MiotClient, req: StartRequest, before: Before,
   const untilMs = Math.min(deadline, t.now() + MODE_SETTLES_MS);
   let { status, wrongMode } = check;
   let onFloor = isIn(status, FLOOR);
-  let unseen = false;
   /** 2.40 was already seen to belong to this start. Then it counts also when it goes back to the value from before it. */
   let fresh = wrongMode!.mode !== undefined;
   /**
@@ -567,10 +577,10 @@ async function settleMode(client: MiotClient, req: StartRequest, before: Before,
   let wrong = fits ? 0 : 1;
   while (t.now() < untilMs) {
     await t.sleep(Math.min(t.pollMs, untilMs - t.now()));
+    if (await stopCame(t)) return { ...check, stopped: true };
     const r = await client.getProps([P.status, P.faultIds, ...(rooms.length ? [P.cleaningConfig] : [])]).catch(() => []);
     const seen = num(valueOf(r, P.status));
-    unseen = seen === null || isUnfamiliar(seen);
-    if (unseen) continue;
+    if (seen === null || isUnfamiliar(seen)) continue;
     const floor = isIn(seen, FLOOR);
     if (onFloor && !floor) {
       // Stopped, in error, or washing the mop. A mode that was seen only once is not judged.
@@ -596,7 +606,7 @@ async function settleMode(client: MiotClient, req: StartRequest, before: Before,
       if (told) wrong++;
     }
   }
-  return { ...check, status, unseen, wrongMode: fits ? null : wrongMode };
+  return { ...check, status, wrongMode: fits ? null : wrongMode };
 }
 
 /**
@@ -764,6 +774,9 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
 
   const rooms = req.rooms ?? [];
   const roomsArg = rooms.join(",");
+  const recalled = (status: number | null, again: string | null = null): StartResult => ({ ...stopped("stopped"), modeChanged, sent: accepted, status, detail: recalledText(again) });
+  await t.sending?.();
+  // The last question before the command: whatever takes time between the two would let a stop go first and the start after it.
   if ((why = await cancelled())) return { ...stopped(why), modeChanged };
   // Minutes or hours late: the computer was asleep, or the cloud hung. Nobody expects the robot to set off now.
   if (t.now() > deadline + 60_000) return { ...refuse("The clean was not started: getting ready took too long. Try again."), modeChanged };
@@ -774,6 +787,8 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
     ? await send(`room clean ${roomsArg}`, A.roomClean.siid, A.roomClean.aiid, [roomInput[0]])
     : await send("start of the clean", A.start.siid, A.start.aiid, []);
   if (overtaken) return { ...stopped("stopped"), modeChanged };
+  // The stop is noted before it is sent: one that is not noted by now leaves after this start command.
+  if (first && (await stopCame(t))) return recalled(status, await t.stopAgain?.());
 
   // Give the first command most of the time; keep a share for the fallback.
   const firstUntil = t.now() + Math.max(t.pollMs, Math.round((deadline - t.now()) * 0.6));
@@ -782,10 +797,11 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
 
   if (check.reacted) {
     // The station is working on the start: wait for the floor (or a fault), without a second command.
-    if (!check.ok && !check.ran && !check.faults.length && t.now() < deadline) check = await waitForStart(client, req, before, markBefore, t, deadline, check);
+    if (!check.ok && !check.ran && !check.faults.length && !check.stopped && t.now() < deadline) check = await waitForStart(client, req, before, markBefore, t, deadline, check);
   } else if (t.now() < deadline) {
     // Also without a reaction: the owner may have stopped the robot before it was seen moving.
     why = await cancelled();
+    if (why === "stopped" && first) return recalled(check.status);
     if (why === "stopped" || (why && !accepted)) return { ...stopped(why), modeChanged, sent: accepted, status: check.status };
     let second = false;
     // The automation was turned off: the robot may still act on the first command, so that one is followed up.
@@ -802,15 +818,17 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
       second = await send("second start of the clean", A.start.siid, A.start.aiid, []);
     }
     if (overtaken) return { ...stopped("stopped"), modeChanged, sent: accepted, status: check.status };
+    if (second && (await stopCame(t))) return recalled(check.status, await t.stopAgain?.());
     if (second) check = await waitForStart(client, req, before, markBefore, t, deadline, check);
   }
 
   if (check.ok && check.wrongMode && t.now() < deadline) check = await settleMode(client, req, before, check, t, deadline);
+  if (check.stopped) return recalled(check.status);
 
   const sent = check.reacted || accepted;
   // Washing after the way home is how the clean before ends: no reason to give this start up (see handlePendingStart).
   const homeward = isIn(before.status, HOMEWARD);
-  const res = { ...base, modeChanged, sent, status: check.status, unclear: check.odd && !check.ok, reacted: check.reacted && !check.ok && !homeward, homeward, ...(check.gone ? { gone: true } : {}), ...(check.unseen ? { unseen: true } : {}) };
+  const res = { ...base, modeChanged, sent, status: check.status, unclear: check.odd && !check.ok, reacted: check.reacted && !check.ok && !homeward, homeward, ...(check.gone ? { gone: true } : {}) };
   const wrongMode = check.wrongMode?.status;
   /** What it was seen doing on the floor; the mode in 2.40 alone does not tell that. */
   const did = check.wrongMode && check.wrongMode.mode === undefined ? check.wrongMode.status : check.status;
@@ -923,8 +941,12 @@ export const COMMAND_TEXT: Record<SimpleCommand, string> = {
 const notDone = (what: string, code: number) =>
   code === MIOT.unconfirmed ? `The command "${what}" was sent, but the robot did not confirm it in time: look whether it obeys.` : `The command "${what}" did not go through: ${miotErrorText(code)}.`;
 
-/** `unconfirmed`: it was sent, and the robot may have obeyed. */
-export type CommandResult = { ok: boolean; detail: string; unconfirmed?: boolean };
+/**
+ * `unconfirmed`: it was sent, and the robot may have obeyed. The rest is there only after stop, pause and dock, when the
+ * program has looked at the robot (halt.ts). `obeyed`: what the robot showed (`status`) says so; null when it does not tell.
+ * `newer`: also after a "resume" that a stop overtook.
+ */
+export type CommandResult = { ok: boolean; detail: string; unconfirmed?: boolean; obeyed?: boolean | null; status?: number | null; starting?: boolean; again?: "stop" | "dock"; late?: boolean; newer?: boolean };
 const failedCommand = (what: string, code: number): CommandResult => ({ ok: false, detail: notDone(what, code), ...(code === MIOT.unconfirmed ? { unconfirmed: true } : {}) });
 
 export async function simpleCommand(client: MiotClient, command: SimpleCommand): Promise<CommandResult> {

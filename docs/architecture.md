@@ -19,6 +19,7 @@ MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, O
 | `limits.ts` | the limit of requests from one address |
 | `models.ts`, `models.generated.ts` | supported models and what each of them lacks |
 | `vacuum.ts` | property and action numbers, starting a clean, dock commands, consumables |
+| `halt.ts` | after stop, pause and "to the dock": looking whether the robot obeys, and sending the command once more |
 | `watchdog.ts` | the cron job: missed cleans, repeated starts, putting settings back |
 | `schedule.ts`, `time.ts` | settings of the automation, local time |
 | `rooms.ts`, `map.ts` | the robot's map: room names, and the picture that `worker/public/map.js` draws in the panel |
@@ -57,11 +58,20 @@ sequenceDiagram
     Note over P: The timer looks again later
   else you say stop meanwhile
     App->>P: stop
-    Note over P: Removes the mark,<br/>so nothing more is sent
+    Note over P: Removes the mark,<br/>so nothing more of the start is sent
     P->>X: stop
-    P-->>App: the start was cancelled
+    opt the start was on its way through the cloud, or the robot still cleans
+      P->>X: stop, once more
+    end
+    loop every 5 seconds, for up to 15 seconds
+      P->>X: has it stopped?
+      X-->>P: status
+    end
+    P-->>App: the start was cancelled, the robot is not moving
   end
 ```
+
+The second stop has two ways. The start or "resume" that finds, after its command has gone out, that a stop came meanwhile sends that stop again; the request of the stop sends it again when the robot still cleans about 10 seconds later. Both take the right to do so from the same row in the database, so a second stop goes out at most once for each stop, and never after a newer start or "resume" of the owner. If it does not get through, the right goes back into the row, and the next look may use it. A stop that the database took only after the command was sent gets no such right, because a newer command may have come in between. While the second stop is being sent, a new start and "resume" have to wait, because the cloud could deliver the stop after them. When the program talks to the robot directly, the commands keep their order, and only the second way is used.
 
 ## How the automation decides
 

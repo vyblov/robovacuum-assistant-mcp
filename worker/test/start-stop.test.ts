@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { type Command, runCommand, saveAutoDry, startCleaning } from "../src/actions.ts";
 import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
 import { forgetRobot, getSetting, putSetting, startWaits } from "../src/store.ts";
+import { FLOOR } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
-import { callTool, Clock, events, FakeRobot, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
+import { callTool, Clock, events, FakeRobot, hookedDb, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, 10:00 in Kyiv: the scheduled wet clean.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);
@@ -24,6 +25,7 @@ beforeEach(async () => {
 
 const isStart = (line: string) => /^action 2\.(1|4|16) /.test(line);
 const starts = () => robot.log.filter(isStart);
+const stops = () => robot.log.filter((l) => l === "action 2.2 []");
 const command = (c: Command = "stop") => runCommand(env.DB, mcpDeps(robot, clock), c);
 const start = (args: Parameters<typeof startCleaning>[2], over = {}) => startCleaning(env.DB, mcpDeps(robot, clock, over), args);
 const tick = (over = {}) => runTick(env.DB, tickDeps(robot, clock, over));
@@ -47,13 +49,13 @@ function during(afterMs: number, fn: () => Promise<unknown>) {
   };
 }
 
-/** The next start command reaches the robot only after a stop: the cloud had both on their way. */
-function stopOvertakes() {
+/** The next start command reaches the robot only after this command of the owner: the cloud had both on their way. */
+function stopOvertakes(c: Command = "stop") {
   const action = robot.action.bind(robot);
   robot.action = async (siid, aiid, input) => {
     if (isStart(`action ${siid}.${aiid} `)) {
       robot.action = action;
-      await command();
+      await command(c);
       robot.status = 9;
     }
     return action(siid, aiid, input);
@@ -63,9 +65,9 @@ function stopOvertakes() {
 /**
  * Runs `work` with a stop given before its n-th question to the database or to the robot, for every n, as long as
  * the start is claimed at that moment. Afterwards no start command may have followed the stop, not even from the
- * cron in the next 20 minutes, and the settings must be back. The one gap the program cannot close is left out:
- * a stop that overtakes a start command already on its way. `unclaimed`: also the moments before the start is claimed
- * and after it.
+ * cron in the next 20 minutes, the robot must not be cleaning, and the settings must be back. When the stop overtakes
+ * a start command that is already on its way, the program itself has to send the stop again. `unclaimed`: also the
+ * moments before the start is claimed and after it.
  */
 async function stopAtEveryMoment(prepare: () => Promise<void>, work: (db: D1Database, client: FakeRobot) => Promise<unknown>, unclaimed = false) {
   let tried = 0;
@@ -78,10 +80,8 @@ async function stopAtEveryMoment(prepare: () => Promise<void>, work: (db: D1Data
     robot.wakeAfterPolls = NEVER;
     let step = 0;
     let stopped = false;
-    let onItsWay = false;
-    const moment = async (sending = "") => {
+    const moment = async () => {
       if (++step !== n || !(unclaimed || (await startWaits(env.DB, clock.t)))) return;
-      onItsWay = isStart(sending);
       stopped = true;
       await command();
     };
@@ -90,33 +90,24 @@ async function stopAtEveryMoment(prepare: () => Promise<void>, work: (db: D1Data
         const value = Reflect.get(target, key);
         if (typeof value !== "function") return value;
         return async (...args: unknown[]) => {
-          await moment(key === "action" ? `action ${args.slice(0, 2).join(".")} ` : "");
+          await moment();
           return value.apply(target, args);
         };
       },
     });
-    type Wrapped = { st: D1PreparedStatement };
-    const wrap = (st: D1PreparedStatement): unknown => ({
-      st,
-      bind: (...args: unknown[]) => wrap(st.bind(...args)),
-      first: async () => (await moment(), st.first()),
-      run: async () => (await moment(), st.run()),
-      all: async () => (await moment(), st.all()),
-    });
-    const db = {
-      prepare: (sql: string) => wrap(env.DB.prepare(sql)),
-      batch: async (list: Wrapped[]) => (await moment(), env.DB.batch(list.map((x) => x.st))),
-    } as unknown as D1Database;
-    await work(db, client);
+    await work(hookedDb(async (ask) => (await moment(), ask())), client);
     ended = step < n;
-    if (!stopped || onItsWay) continue;
+    if (!stopped) continue;
     tried++;
+    // A start that reached the robot and was not stopped takes effect now.
+    robot.wake();
     robot.wakeAfterPolls = 1;
     clock.advance(4 * MIN);
     await tick(); // a start that waits would be repeated here
     clock.advance(16 * MIN);
     await tick(); // and changed settings are put back here
-    const stopAt = robot.log.indexOf("action 2.2 []");
+    expect(FLOOR, `stop at moment ${n}: ${robot.log.join(", ")}`).not.toContain(robot.status);
+    const stopAt = robot.log.lastIndexOf("action 2.2 []");
     expect(robot.log.slice(stopAt).filter(isStart), `stop at moment ${n}: ${robot.log.join(", ")}`).toEqual([]);
     expect(await pendingStart(), `moment ${n}`).toBeNull();
     expect({ mode: robot.mode, avoid: robot.carpetAvoidance }, `moment ${n}`).toEqual(before);
@@ -312,16 +303,22 @@ describe("a stop while a start is being checked", () => {
     expect(await getSetting(env.DB, "pending_restore")).toBeNull();
   });
 
-  it("that the robot did not obey is said, not called a start", async () => {
+  it("that did not reach the robot: the answer to the start is no success and says what may follow", async () => {
     robot.wakeAfterPolls = 3;
     const stop = async () => {
       robot.throwOnce.add("action 2.2"); // never reaches the robot
       await command().catch(() => {});
     };
     const r = await start({ mode: "wet" }, { sleep: during(7000, stop) });
-    expect(robot.status).toBe(16);
     expect(r.result).toBe("cancelled");
-    expect(r.detail).toContain("the robot is cleaning now (vacuuming and mopping)");
+    expect(r.detail).toContain('If the robot sets off all the same, say "stop" again.');
+  });
+
+  it("is not what a failing database means: the program goes on looking at the start", async () => {
+    robot.wakeAfterPolls = 2;
+    const failsAt = clock.t + 5000;
+    const db = hookedDb(async (ask) => (clock.t === failsAt ? Promise.reject(new Error("D1_ERROR")) : ask()));
+    expect((await startCleaning(db, mcpDeps(robot, clock), { mode: "wet" })).result).toBe("started");
   });
 
   it("that did not reach the cloud names the button on the robot", async () => {
@@ -364,7 +361,7 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
       robot = new FakeRobot();
       robot.startSteps = [{ status: 6 }];
       const r = await start({ mode: "wet" });
-      expect(r).toMatchObject({ result: "accepted", stoppedByHand: true, moving: null });
+      expect(r).toMatchObject({ result: "accepted", stoppedByHand: true });
       expect(r.detail).toContain("The command was not sent again");
       expect(await startWaits(env.DB, clock.t)).toBe(false);
       robot.startSteps = null;
@@ -594,44 +591,139 @@ describe("a start given while the robot drives home from the clean before", () =
 });
 
 describe("a stop that overtakes the start command", () => {
-  for (const status of [7, 12]) {
-    it(`during the pre-wash (${status}): the answer warns that the robot may still set off`, async () => {
-      robot.startSteps = [{ status }];
-      stopOvertakes();
+  for (const [c, name, after, sent] of [["stop", "stop the clean", "2.2", "stop the clean"], ["dock", "to the dock", "2.3", "to the dock"], ["pause", "pause", "2.2", "stop the clean"]] as const) {
+    it(`${c}: the program sends "${sent}" after the start, and the answer and the history name it`, async () => {
+      stopOvertakes(c);
       const r = await start({ mode: "wet" });
-      expect(r).toMatchObject({ result: "cancelled", moving: status, stoppedByHand: false });
-      expect(r.detail).toContain("the robot may still set off");
-      expect(r.detail).not.toContain("is cleaning now");
+      expect(robot.log).toEqual([`action ${{ stop: "2.2", dock: "2.3", pause: "2.7" }[c]} []`, "action 2.1 []", `action ${after} []`]);
+      expect(r.result).toBe("cancelled");
+      expect(r.detail).toContain(`so the program sent "${sent}" after the start. If the robot sets off all the same, say "stop" again.`);
+      expect(await events()).toEqual([{ kind: "stop_repeated", message: `The command "${name}" came while the start was on its way to the robot, so the program sent "${sent}" after the start.` }]);
+      clock.advance(5 * MIN);
+      await ticksUntil(robot, clock, clock.t + 20 * MIN);
+      expect(FLOOR).not.toContain(robot.status);
+      expect(starts()).toHaveLength(1);
     });
   }
 
-  it("but not when the dock only washes after the clean before", async () => {
-    robot.status = 6;
+  it("the second try of a start too", async () => {
     robot.ignoreStarts = 1;
-    const later = during(4000, async () => {
-      await command();
-      robot.status = 7;
-    });
-    expect(await start({ mode: "wet" }, { sleep: later })).toMatchObject({ result: "cancelled", moving: null });
+    const action = robot.action.bind(robot);
+    robot.action = async (siid, aiid, input) => {
+      if (isStart(`action ${siid}.${aiid} `) && starts().length === 1) await command();
+      return action(siid, aiid, input);
+    };
+    expect((await start({ mode: "wet" })).result).toBe("cancelled");
+    expect(robot.log).toEqual(["action 2.1 []", "action 2.2 []", "action 2.1 []", "action 2.2 []"]);
   });
 
-  it("the history warns too: the automatic dry clean and the repeated start", async () => {
+  it("the cloud gives no answer to that start: it may have arrived, so the stop goes out again too", async () => {
+    robot.unclearActions.set("2.1", "throw");
+    stopOvertakes();
+    expect((await start({ mode: "wet" })).result).toBe("cancelled");
+    expect(robot.log).toEqual(["action 2.2 []", "action 2.1 []", "action 2.2 []"]);
+  });
+
+  it("the automatic dry clean and the repeated start: their own line in the history says it", async () => {
     await schedule();
     await ticksUntil(robot, clock, AT_10 + 5 * MIN);
     stopOvertakes();
     await tick();
-    expect(robot.status).toBe(4);
-    expect((await events()).at(-1)).toMatchObject({ kind: "auto_dry", message: expect.stringMatching(/a stop command came.*Careful: the robot is cleaning now \(vacuuming\)/) });
+    expect(stops()).toHaveLength(2);
+    expect((await events()).filter((e) => /after the start/.test(e.message))).toEqual([{ kind: "auto_dry", message: expect.stringMatching(/a stop command came.*the program sent "stop the clean" after the start/) }]);
 
     await resetDb();
     robot = new FakeRobot();
     robot.ignoreStarts = 2;
     await start({ mode: "wet" });
-    robot.startSteps = [{ status: 7 }];
     stopOvertakes();
     clock.advance(4 * MIN);
     await tick();
-    expect((await events()).at(-1)).toMatchObject({ kind: "start_cancelled", message: expect.stringMatching(/a stop command came.*Careful: the dock has begun to work for this start/) });
+    expect(stops()).toHaveLength(2);
+    expect((await events()).filter((e) => /after the start/.test(e.message))).toEqual([{ kind: "start_cancelled", message: expect.stringMatching(/a stop command came.*the program sent "stop the clean" after the start/) }]);
+  });
+
+  it("straight to the robot nothing is sent again: there the commands go one after another", async () => {
+    (robot as { direct?: boolean }).direct = true;
+    stopOvertakes();
+    robot.wakeAfterPolls = NEVER;
+    await start({ mode: "wet" });
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("straight to the robot no start command leaves after a stop, whichever question to the database the stop comes at", async () => {
+    let tried = 0;
+    for (let n = 1, ended = false; !ended; n++) {
+      await resetDb();
+      robot = new FakeRobot();
+      (robot as { direct?: boolean }).direct = true;
+      let asked = 0;
+      const db = hookedDb(async (ask) => {
+        if (++asked === n && (await startWaits(env.DB, clock.t)) && !starts().length) await command();
+        return ask();
+      });
+      await startCleaning(db, mcpDeps(robot, clock), { mode: "wet" });
+      ended = asked < n;
+      if (!stops().length) continue;
+      tried++;
+      expect(robot.log, `question ${n}`).toEqual(["action 2.2 []"]);
+    }
+    expect(tried).toBeGreaterThan(2);
+  });
+
+  /** The first start is overtaken by a stop. Once the robot has it and has set off, `next` comes before the cloud answers. */
+  function thenBeforeTheAnswer(next: () => Promise<unknown>) {
+    const action = robot.action.bind(robot);
+    robot.action = async (siid, aiid, input) => {
+      if (!isStart(`action ${siid}.${aiid} `)) return action(siid, aiid, input);
+      robot.action = action;
+      await command();
+      const answer = await action(siid, aiid, input);
+      robot.status = 16;
+      await next();
+      return answer;
+    };
+  }
+
+  it("a new start that is refused, because the robot has set off, does not use up the second stop", async () => {
+    let second: Awaited<ReturnType<typeof start>> | undefined;
+    thenBeforeTheAnswer(async () => (second = await start({ mode: "dry" })));
+    expect((await start({ mode: "wet" })).result).toBe("cancelled");
+    expect(second!.result).toBe("busy");
+    expect(robot.log).toEqual(["action 2.2 []", "action 2.1 []", "action 2.2 []"]);
+    expect(robot.status).toBe(2);
+  });
+
+  it("nothing is sent again after a newer start of the owner that went out", async () => {
+    let second: Awaited<ReturnType<typeof start>> | undefined;
+    robot.ignoreStarts = 1;
+    thenBeforeTheAnswer(async () => {
+      robot.status = 9;
+      second = await start({ mode: "dry" });
+    });
+    expect((await start({ mode: "wet" })).result).toBe("cancelled");
+    expect(second!.result).toBe("started");
+    expect(stops()).toHaveLength(1);
+    expect(robot.status).toBe(4);
+  });
+
+  it("a new start waits while the second stop is on its way: the cloud could deliver that one last", async () => {
+    const action = robot.action.bind(robot);
+    const meanwhile: Awaited<ReturnType<typeof start>>[] = [];
+    robot.action = async (siid, aiid, input) => {
+      if (aiid === 2 && stops().length === 1 && !meanwhile.length) {
+        meanwhile.push(await start({ mode: "dry" }));
+        await command(); // nor does one more stop open the way for it
+        meanwhile.push(await start({ mode: "dry" }));
+      }
+      return action(siid, aiid, input);
+    };
+    stopOvertakes();
+    await start({ mode: "wet" });
+    expect(meanwhile.map((r) => r.result)).toEqual(["busy", "busy"]);
+    expect(meanwhile[0]!.detail).toContain("the stop is just being sent once more. Try again in a few seconds.");
+    expect(starts()).toHaveLength(1);
+    expect((await start({ mode: "dry" })).result).toBe("started"); // and after it nothing holds it back
   });
 });
 
@@ -765,7 +857,7 @@ describe("a stop and the scheduled cleans", () => {
     await commandAt("stop", AT_10 + 60 * MIN);
     robot.status = 9;
     robot.battery = 90;
-    await ticksUntil(robot, clock, AT_10 + 130 * MIN);
+    await ticksUntil(robot, clock, AT_10 + 131 * MIN);
     const { results } = await env.DB.prepare("SELECT key, outcome FROM slots ORDER BY key").all();
     expect(results).toEqual([{ key: "2026-12-12T10:00", outcome: "skipped" }, { key: "2026-12-12T12:00", outcome: "dry_started" }]);
   });

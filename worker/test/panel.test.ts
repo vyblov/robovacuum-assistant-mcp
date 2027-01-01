@@ -366,25 +366,12 @@ describe("panel", () => {
       expect(await post("/api/clean", { mode: "wet" })).toMatchObject({ code: "busy", wrongMode: null });
     });
 
-    it("says when a cancelled start left the robot cleaning, and when somebody stopped the robot by hand", async () => {
-      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ code: "started", moving: null, stoppedByHand: false });
+    it("says when a start was cancelled, and when somebody stopped the robot by hand", async () => {
+      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ code: "started", stoppedByHand: false });
       const fresh = (over: Partial<typeof deps> = {}) => {
         robot = new FakeRobot();
         deps = { ...deps, client: robot, ...over };
       };
-      // The stop overtakes the start command: the robot gets the start last and drives off.
-      fresh();
-      const action = robot.action.bind(robot);
-      robot.action = async (siid, aiid, input) => {
-        if (aiid === 1) await post("/api/command", { command: "stop" });
-        return action(siid, aiid, input);
-      };
-      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ ok: false, code: "cancelled", moving: 4, stoppedByHand: false });
-      // The same with the mop: the dock washes it first, and the robot may still set off.
-      robot.status = 9;
-      robot.startSteps = [{ status: 7 }];
-      expect(await post("/api/clean", { mode: "wet" })).toMatchObject({ ok: false, code: "cancelled", moving: 7, stoppedByHand: false });
-      // Stopped in time: nothing moves.
       fresh();
       robot.wakeAfterPolls = 99;
       let armed = true;
@@ -399,15 +386,15 @@ describe("panel", () => {
           return sleep(ms);
         },
       };
-      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ code: "cancelled", moving: null, stoppedByHand: false });
+      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ ok: false, code: "cancelled", stoppedByHand: false });
       fresh({ sleep });
       robot.startSteps = [{ status: 6 }]; // sent home at the robot just after it set off
-      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ ok: true, code: "accepted", moving: null, stoppedByHand: true });
+      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ ok: true, code: "accepted", stoppedByHand: true });
       expect((await get("/api/state")).waiting.start).toBeFalsy();
       // It left the floor while the program was still looking at the mode.
       fresh();
       robot.startSteps = [{ status: 16 }, { status: 15, faults: [210013] }];
-      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ ok: true, code: "started", gone: true, unseen: false, moving: null });
+      expect(await post("/api/clean", { mode: "dry" })).toMatchObject({ ok: true, code: "started", gone: true });
     });
 
     it("starts nothing when the map or the rooms are not the ones the page showed", async () => {
@@ -433,9 +420,15 @@ describe("panel", () => {
     it("sends the simple commands, and a stop also cancels a start that waits for the robot", async () => {
       robot.status = 4;
       await putSetting(env.DB, "pending_start", { label: "x" }, 1);
-      expect(await post("/api/command", { command: "stop" })).toMatchObject({ ok: true, code: "accepted" });
+      expect(await post("/api/command", { command: "stop" })).toMatchObject({ ok: true, code: "accepted", obeyed: true, status: 2, starting: true });
       expect(robot.log).toEqual(["action 2.2 []"]);
       expect(await getSetting(env.DB, "pending_start")).toBeNull();
+    });
+
+    it("says when the robot did not obey", async () => {
+      robot.status = 4;
+      robot.ignoreHalts = 9;
+      expect(await post("/api/command", { command: "stop" })).toMatchObject({ ok: false, code: "not_obeyed", obeyed: false, status: 4 });
     });
 
     it("shows the parts and resets the counter of one", async () => {

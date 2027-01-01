@@ -37,6 +37,7 @@ import {
   updateSlot,
   whyCancelled,
 } from "./store.ts";
+import { haltAfter } from "./halt.ts";
 import { homeZone, timeZoneText } from "./time.ts";
 import {
   ACTIVE,
@@ -52,6 +53,7 @@ import {
   readRooms,
   readSettings,
   readState,
+  recalledText,
   SETTING_KEYS,
   type SettingKey,
   type SettingValue,
@@ -228,24 +230,8 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
   await putClaimed(db, id, "pending_start", res.outcome === "accepted" ? p : null, now);
 }
 
-/**
- * A start that a stop overtook. What the checks saw afterwards may be the next start, so it is no result of
- * this one; but a robot that moves after a stop, or may still set off, is worth a word.
- */
-function asCancelled(res: StartResult): StartResult {
-  if (res.unseen) {
-    return { ...res, started: false, outcome: "cancelled", wrongMode: undefined, detail: `${CANCELLED_TEXT.stopped} Careful: it could not be seen whether the robot has stopped. Look at the robot; if it is still cleaning, say "stop" again.` };
-  }
-  const cleaning = isIn(res.status, FLOOR);
-  const moving = res.sent && (cleaning || (res.reacted && isIn(res.status, STATION_JOB))) ? res.status! : undefined;
-  let careful = "";
-  if (moving !== undefined) {
-    careful = cleaning
-      ? ` Careful: the robot is cleaning now (${statusText(moving)}). If this is not a new start, say "stop" again.`
-      : ` Careful: the dock has begun to work for this start and is not done yet (now: ${statusText(moving)}), so the robot may still set off. If it does, say "stop" again.`;
-  }
-  return { ...res, started: false, outcome: "cancelled", wrongMode: undefined, ran: undefined, moving, detail: `${CANCELLED_TEXT.stopped}${careful}` };
-}
+/** A stop came right after the last look: what that look saw is no result any more. */
+const asCancelled = (res: StartResult): StartResult => ({ ...res, started: false, outcome: "cancelled", wrongMode: undefined, ran: undefined, detail: res.sent ? recalledText() : CANCELLED_TEXT.stopped });
 
 /**
  * startClean that also records what to restore and what to confirm later. Used by the tools and the cron.
@@ -259,7 +245,10 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
   /** Of the automation's own start: nothing more is sent for it once the automation is turned off. */
   let slotMs: number | undefined;
   const cancelled = () => whyCancelled(db, id, slotMs);
+  // The cron writes its own line about its starts.
+  const stopAgain = async () => (await haltAfter(db, client, t.now, "the start", !retry && slotMs === undefined))?.again ?? null;
   if (!(await claimStart(db, { id, untilMs: t.now() + t.timeoutMs + START_IN_PROGRESS_EXTRA_MS }, t.now()))) {
+    if ((await getSetting<StartInProgress>(db, "start_in_progress"))?.halt) return { ...nothing, outcome: "busy", detail: "The clean was not started: the stop is just being sent once more. Try again in a few seconds." };
     return { ...nothing, outcome: "busy", detail: 'The clean was not started: another start is being sent right now, and it is not clear yet whether the robot has moved, or the program is just putting settings back after a clean. Wait half a minute (up to two minutes if the automation is starting a dry clean) or say "stop" first.' };
   }
   try {
@@ -281,6 +270,9 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
       earlier: saved.pending_restore?.earlier,
       beforeChange: (prev, next) => rememberRestore(db, prev, next, t.now()),
       cancelled,
+      // This start is newer than the last stop: nobody may send that one again. Not before, for a start that is refused changes nothing.
+      sending: () => putClaimed(db, id, "halt", null, t.now()),
+      stopAgain,
     });
     // Seen between two ticks, so no observation has it (see handleSlot).
     if (res.unclear || isUnfamiliar(res.status)) await putSetting(db, "odd_seen_ms", t.now(), t.now());

@@ -168,12 +168,13 @@ async function command(path: PostPath, body: never, env: Env, deps: Deps): Promi
   if (path === "/api/clean") {
     const { rooms: ids, mapUid, ...rest } = body as z.infer<(typeof BODY)["/api/clean"]>;
     const r = await startCleaning(env.DB, deps, { ...rest, roomIds: { ids, mapUid } });
-    return { ok: r.result === "started" || r.result === "accepted", code: r.result, detail: r.detail, notApplied: r.not_applied ?? [], wrongMode: r.wrongMode, moving: r.moving, stoppedByHand: r.stoppedByHand, gone: r.gone, unseen: r.unseen };
+    return { ok: r.result === "started" || r.result === "accepted", code: r.result, detail: r.detail, notApplied: r.not_applied ?? [], wrongMode: r.wrongMode, stoppedByHand: r.stoppedByHand, gone: r.gone };
   }
   if (path === "/api/command") {
     const { command: c } = body as { command: Command };
     const r = await runCommand(env.DB, deps, c);
-    return { ok: r.ok, code: r.ok ? "accepted" : r.unconfirmed ? "unconfirmed" : "refused", detail: r.detail };
+    // The rest is there only after stop, pause and dock: what the robot showed then.
+    return { ...r, code: r.ok ? "accepted" : r.unconfirmed ? "unconfirmed" : r.obeyed === false ? "not_obeyed" : "refused" };
   }
   if (path === "/api/reset") {
     const r = await resetPart(env.DB, deps, (body as z.infer<(typeof BODY)["/api/reset"]>).part);

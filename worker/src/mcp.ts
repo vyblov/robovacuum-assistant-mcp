@@ -115,6 +115,8 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
         "Never guess an id; for an unknown room ask the user, or suggest naming the rooms in Mi Home (then list_rooms with refresh) " +
         "or with name_room. " +
         "start_cleaning checks that the robot really moved: tell the user the result plainly (started, accepted but not moving yet, failed). " +
+        "stop, pause and dock go out at once, and then the program looks for up to 15 seconds whether the robot obeys: with obeyed: false or null " +
+        "never say that the robot has stopped. Say what the detail says, also when it names a start that was on its way. " +
         (unsupported(deps)
           ? ""
           : "A Worker also runs every 5 minutes: if the scheduled wet clean did not start (usually the water tank is empty), it starts " +
@@ -215,7 +217,7 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
     },
     ({ mode, rooms, suction, carpets, water, passes }) =>
       guarded(async () => {
-        const { wrongMode: _w, moving: _m, stoppedByHand: _s, gone: _g, unseen: _u, ...result } = await startCleaning(env.DB, deps, { mode, rooms, suction, carpets, water, passes });
+        const { wrongMode: _w, stoppedByHand: _s, gone: _g, ...result } = await startCleaning(env.DB, deps, { mode, rooms, suction, carpets, water, passes });
         return result;
       }),
   );
@@ -229,6 +231,9 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
         "empty_dust = the dock empties the robot's dust bin into its bag, wash_mop / dry_mop = the dock washes or dries the mop ('wash the mop', 'dry the mop') " +
         "(these three only while the robot is on the dock), stop_wash / stop_dry = stop that (only while the dock is working). " +
         "When the robot's state does not fit, nothing is sent and the answer says why. " +
+        "After stop, pause and dock the answer has obeyed: true = the robot was seen to obey, false = it was not, null = it is not known, the detail says why. " +
+        "The command itself goes out at once; the answer takes 5 to 15 seconds, up to 35 when the cloud is slow. " +
+        "A stop or dock that the robot seems to have missed is sent once more by the program itself: do not repeat it unasked. " +
         "stop, pause, dock and stop_wash given at or after the time of a scheduled clean also cancel the dry clean that the automation would start instead of it.",
       inputSchema: z.object({
         command: z.enum(COMMANDS),
@@ -237,7 +242,8 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
     },
     ({ command }) =>
       guarded(async () => {
-        return runCommand(env.DB, deps, command);
+        const { status: _s, starting: _b, again: _a, late: _l, newer: _n, ...result } = await runCommand(env.DB, deps, command);
+        return result;
       }),
   );
 

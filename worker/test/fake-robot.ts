@@ -50,6 +50,10 @@ export class FakeRobot implements MiotClient {
   offline = false;
   /** The next N start commands are acknowledged by the cloud but the robot ignores them. */
   ignoreStarts = 0;
+  /** The next N commands to stop, pause or dock are acknowledged, and the robot does not obey them. */
+  ignoreHalts = 0;
+  /** getProps calls after a command to stop, pause or dock that still show the old status. */
+  haltLag = 0;
   /** Room ids are only executed when sent piid-tagged ([{piid:15,value:"3,5"}]). */
   roomsNeedTagged = false;
   /** getProps calls after an accepted start before the status changes. */
@@ -163,13 +167,27 @@ export class FakeRobot implements MiotClient {
     this.pending = { steps, polls: this.wakeAfterPolls };
   }
 
+  /** A start that the robot has already taken shows at the next look, whatever `wakeAfterPolls` was when it came. */
+  wake() {
+    if (this.pending) this.pending.polls = 1;
+  }
+
   async action(siid: number, aiid: number, input: unknown[]): Promise<ActionResult> {
     this.log.push(`action ${siid}.${aiid} ${JSON.stringify(input)}`);
     const k = `${siid}.${aiid}`;
     this.maybeThrow(`action ${k}`);
     if (this.refuseActions.has(k)) return { code: -4001 };
     const answer = this.unclearActions.get(k);
+    if (["2.2", "2.3", "2.7"].includes(k) && this.ignoreHalts > 0) {
+      this.ignoreHalts--;
+      return { code: typeof answer === "number" ? answer : 0 };
+    }
     if (["2.2", "2.3", "2.7", "2.31"].includes(k)) this.pending = null; // stopped before it set off
+    const halted = { "2.2": 2, "2.3": 6, "2.7": 5 }[k];
+    if (halted !== undefined && this.haltLag > 0) {
+      this.pending = { steps: [{ status: halted }], polls: this.haltLag + 1 };
+      return { code: typeof answer === "number" ? answer : 0 };
+    }
     if (k === "2.1") this.startLater(STATUS_FOR_MODE[this.mode]!);
     else if (k === "2.4") this.startLater(4);
     else if (k === "2.16") {
