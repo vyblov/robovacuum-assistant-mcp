@@ -1,0 +1,23 @@
+# Once a month GitHub offers newer versions as pull requests. Fixes of security holes do not wait for that, if they
+# are turned on in the settings of the repository.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /worker
+    schedule:
+      interval: monthly
+    groups:
+      # wrangler and the test plugin each ask for one exact version of miniflare, so they move together.
+      cloudflare:
+        patterns: ["wrangler", "miniflare", "@cloudflare/*"]
+      others:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint 8 works only with TypeScript below 6.1: take a new one by hand, together with the linter.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
