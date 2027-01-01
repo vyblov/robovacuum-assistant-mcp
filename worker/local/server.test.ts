@@ -121,6 +121,14 @@ test("a long request that is refused does not cost the connection to the runtime
   assert.ok(connections < REQUESTS / 2, `${connections} connections for ${REQUESTS} requests`);
 });
 
+test("Claude can register here too: the day's count finds the database", async () => {
+  const ask = (address: string) =>
+    call("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [address], client_name: "Claude", token_endpoint_auth_method: "none" }) });
+  assert.equal((await ask("https://claude.ai/some/other/page")).status, 400);
+  const r = await ask("https://claude.ai/api/mcp/auth_callback");
+  assert.equal(r.status, 201, r.text);
+});
+
 test("a request that comes one byte at a time takes no more memory than its size", { timeout: 60_000 }, async () => {
   const BYTES = 120_000; // below the limit, so the program has to keep it
   const SENDERS = 5;

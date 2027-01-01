@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import security from "../../SECURITY.md?raw";
 import { googleUserId, isAllowedRedirectUri } from "../src/auth.ts";
 import worker from "../src/index.ts";
+import { dailyCapReached } from "../src/limits.ts";
 import { mcpApiHandler } from "../src/mcp.ts";
-import { BASE, resetDb } from "./helpers.ts";
+import { BASE, earlyInTheMinute, hookedDb, resetDb } from "./helpers.ts";
 
 /** A request body of `total` bytes that is only made as fast as the Worker reads it. */
 function countingBody(total: number, chunk = 64 * 1024) {
@@ -474,6 +475,8 @@ describe("sign-in pages", () => {
     for (const redirect of [
       "https://evil.example/cb",
       "https://claude.ai.evil.example/api/mcp/auth_callback",
+      "https://claude.ai/some/other/page",
+      "https://claude.com/api/mcp/auth_callback?next=x",
       "https://chatgpt.com/",
       "https://chatgpt.com/some/other/page",
       "https://chatgpt.com.evil.example/connector_platform_oauth_redirect",
@@ -519,7 +522,7 @@ describe("sign-in pages", () => {
     expect(((await jwt.json()) as { grant_types: string[] }).grant_types).toEqual(["authorization_code", "refresh_token"]);
     // The per-connection fallback callback.
     expect((await register(fresh(), { redirect_uris: ["https://chatgpt.com/connector/oauth/cb_8Fq-2x.Z~"] })).status).toBe(201);
-    for (const uri of [CHATGPT_REDIRECT, "https://ChatGPT.com/connector_platform_oauth_redirect", CLAUDE_REDIRECT, "https://claude.com/x"]) {
+    for (const uri of [CHATGPT_REDIRECT, "https://ChatGPT.com/connector_platform_oauth_redirect", CLAUDE_REDIRECT, "https://claude.com/api/mcp/auth_callback"]) {
       expect(isAllowedRedirectUri(uri), uri).toBe(true);
     }
 
@@ -538,6 +541,21 @@ describe("sign-in pages", () => {
       "https://chatgpt.com/connector/oauth/",
       "https://chatgpt.com/connector/oauth/a/b",
       "https://chatgpt.com/connector/oauth/a%2Fb",
+      // Claude: only its one page, on both hosts.
+      "https://claude.ai/",
+      "https://claude.com/x",
+      "https://claude.ai/api/mcp/auth_callback/",
+      "https://claude.ai/api/mcp/auth_callback/extra",
+      "https://claude.ai/api/mcp/auth_callback?next=https://evil.example",
+      "https://claude.ai/api/mcp/auth_callback?",
+      "https://claude.com/api/mcp/auth_callback#x",
+      "https://claude.ai:8443/api/mcp/auth_callback",
+      "https://claude.ai:443/api/mcp/auth_callback",
+      "https://CLAUDE.ai/api/mcp/auth_callback",
+      "https://user@claude.ai/api/mcp/auth_callback",
+      "https://evil.claude.ai/api/mcp/auth_callback",
+      "http://claude.ai/api/mcp/auth_callback",
+      "http://localhost:3118/callback",
     ]) {
       // Our own rule refuses each one, whether or not the library already did.
       expect(isAllowedRedirectUri(uri), uri).toBe(false);
@@ -964,5 +982,167 @@ describe("Google sign-in", () => {
 
     expect(await googleGrants()).toBe(before + 1);
     expect(await grants(OWNER_ID)).toBe(ownerBefore);
+  });
+});
+
+describe("the day's limit for everyone together", () => {
+  beforeEach(resetDb);
+  afterEach(() => vi.restoreAllMocks());
+
+  // The number itself and not the constant: a slip in the constant must be noticed here.
+  const LIMIT = 50;
+  let ip = 0;
+  const fresh = () => new Browser(`198.19.0.${++ip}`);
+  const counted = async () => (await env.DB.prepare("SELECT sum(n) AS n FROM auth_budget").first<{ n: number | null }>())?.n ?? 0;
+  const setCount = (n: number) => env.DB.prepare("INSERT OR REPLACE INTO auth_budget (day, n) VALUES (?, ?)").bind(new Date().toISOString().slice(0, 10), n).run();
+  const registration = (uri = CLAUDE_REDIRECT) => ({ redirect_uris: [uri], client_name: "Claude", token_endpoint_auth_method: "none" });
+  /** The password form as a browser sends it from our own page. */
+  const password = (b: Browser, handle: string, text: string) =>
+    b.fetch(`${BASE}/authorize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: BASE },
+      body: new URLSearchParams({ handle, action: "approve-password", client: "Claude", host: "claude.ai", password: text }).toString(),
+    });
+  const PASSWORD = "test-owner-password-1"; // vitest.config.ts
+  /** The steps that a stranger can cause, each ready to go: a registration, the sign-in page, on to GitHub, on to Google. */
+  async function readySteps(): Promise<Record<string, () => Promise<Response>>> {
+    const [page, github, google] = [fresh(), fresh(), fresh()];
+    const { authorizeUrl } = await claudeClient(page);
+    const forGithub = await openConsent(github, (await claudeClient(github)).authorizeUrl);
+    const forGoogle = await openConsent(google, (await claudeClient(google)).authorizeUrl);
+    return {
+      registration: () => register(fresh(), registration()),
+      page: () => page.fetch(authorizeUrl),
+      GitHub: () => github.postForm({ handle: forGithub, action: "approve" }),
+      Google: () => google.postForm({ handle: forGoogle, action: "approve-google" }),
+    };
+  }
+
+  it("counts each write before the sign-in once, and no refused request", async () => {
+    const put = vi.spyOn(env.OAUTH_KV, "put");
+    const refused = {
+      "an unknown app": await fresh().fetch(`${BASE}/authorize?response_type=code&client_id=nobody&redirect_uri=${encodeURIComponent(CLAUDE_REDIRECT)}`),
+      "a registration of somebody else": await register(fresh(), registration("https://evil.example/cb")),
+      "a registration without an address": await register(fresh(), {}),
+      "on to GitHub without an open page": await fresh().postForm({ handle: "x", action: "approve" }),
+      "on to Google without an open page": await fresh().postForm({ handle: "x", action: "approve-google" }),
+      "a wrong password without an open page": await password(fresh(), "x", "wrong-wrong-wrong-wrong"),
+      "the right password without an open page": await password(fresh(), "x", PASSWORD),
+    };
+    for (const [what, res] of Object.entries(refused)) {
+      expect([400, 403], what).toContain(res.status);
+      await res.body?.cancel();
+    }
+    expect(await counted()).toBe(0);
+    expect(put).not.toHaveBeenCalled();
+
+    // With the password: the registration and the page, and not the wrong tries or what follows the right one.
+    const b = fresh();
+    const client = await claudeClient(b);
+    expect(await counted()).toBe(1);
+    const elsewhere = new URL(client.authorizeUrl);
+    elsewhere.searchParams.set("redirect_uri", "https://claude.com/api/mcp/auth_callback");
+    expect((await b.fetch(elsewhere.toString())).status).toBe(400);
+    expect(await counted()).toBe(1);
+    const handle = await openConsent(b, client.authorizeUrl);
+    expect(await counted()).toBe(2);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect((await password(b, handle, "wrong-wrong-wrong-wrong")).status).toBe(403);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect((await password(b, handle, PASSWORD)).status).toBe(302);
+    expect(await counted()).toBe(2);
+
+    // Each of the four steps: one write, counted once.
+    for (const [what, step] of Object.entries(await readySteps())) {
+      const [before, writes] = [await counted(), put.mock.calls.length];
+      expect((await step()).status, what).toBeLessThan(400);
+      expect(await counted(), what).toBe(before + 1);
+      expect(put.mock.calls.length, what).toBe(writes + 1);
+    }
+
+    // "Decline" on an open page writes nothing and does not count.
+    const no = fresh();
+    const open = await openConsent(no, (await claudeClient(no)).authorizeUrl);
+    const [before, writes] = [await counted(), put.mock.calls.length];
+    expect((await no.postForm({ handle: open, action: "deny" })).status).toBe(302);
+    expect(await counted()).toBe(before);
+    expect(put.mock.calls.length).toBe(writes);
+  });
+
+  // The only limit on guessing the password here: wrong ones do not count for the day.
+  it("limits wrong passwords from one address per minute", async () => {
+    await earlyInTheMinute();
+    const b = fresh();
+    const codes: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const res = await password(b, "x", "wrong-wrong-wrong-wrong");
+      codes.push(res.status);
+      await res.body?.cancel();
+    }
+    expect(codes).toEqual([...Array<number>(10).fill(403), 429, 429]);
+    expect(await counted()).toBe(0);
+  });
+
+  it("gives the last place to only one of two requests at the same moment", async () => {
+    await setCount(LIMIT - 1);
+    // Both get their first answer only after both have asked: a count that is read first and written later would let both through.
+    let asked = 0;
+    let bothAsked = () => {};
+    const both = new Promise<void>((resolve) => (bothAsked = resolve));
+    const db = hookedDb(async (ask) => {
+      const answer = await ask();
+      if (++asked === 2) bothAsked();
+      await both;
+      return answer;
+    });
+    expect((await Promise.all([dailyCapReached(db), dailyCapReached(db)])).sort()).toEqual([false, true]);
+    expect(await counted()).toBe(LIMIT);
+  });
+
+  it("writes nothing more once the 50 are reached", async () => {
+    const steps = await readySteps();
+    const owner = fresh();
+    const handle = await openConsent(owner, (await claudeClient(owner)).authorizeUrl);
+    const put = vi.spyOn(env.OAUTH_KV, "put");
+    await setCount(LIMIT - 1);
+    expect((await register(fresh(), registration())).status).toBe(201);
+    expect(await counted()).toBe(LIMIT);
+    expect(put).toHaveBeenCalledTimes(1);
+
+    for (const [what, step] of Object.entries(steps)) {
+      const res = await step();
+      expect(res.status, what).toBe(429);
+      expect(await res.text(), what).toContain("00:00 UTC");
+      // Until 00:00 UTC, but never under a minute. A few seconds may pass between the answer and this line.
+      const left = Math.max(60, (new Date().setUTCHours(24, 0, 0, 0) - Date.now()) / 1000);
+      expect(Math.abs(Number(res.headers.get("Retry-After")) - left), what).toBeLessThan(10);
+    }
+    expect(await counted()).toBe(LIMIT);
+    expect(put).toHaveBeenCalledTimes(1);
+    // A page that was open already still takes the password, and the limit does not touch what is connected.
+    expect((await password(owner, handle, PASSWORD)).status).toBe(302);
+    expect((await listTools("no-such-token")).status).toBe(401);
+    expect(Number(/at most (\d+) a day/.exec(security)?.[1])).toBe(LIMIT);
+  });
+
+  it("refuses all of it while the database cannot count", async () => {
+    const steps = await readySteps();
+    const put = vi.spyOn(env.OAUTH_KV, "put");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await env.DB.prepare("ALTER TABLE auth_budget RENAME TO auth_budget_away").run();
+    try {
+      for (const [what, step] of Object.entries(steps)) {
+        const res = await step();
+        expect(res.status, what).toBe(what === "registration" ? 500 : 503);
+        // Nothing about the inside of the database for a stranger.
+        expect(await res.text(), what).not.toMatch(/auth_budget|SQL|D1/);
+        // The log says why.
+        expect(log.mock.lastCall?.join(" "), what).toContain("no such table: auth_budget");
+        log.mockClear();
+      }
+    } finally {
+      await env.DB.prepare("ALTER TABLE auth_budget_away RENAME TO auth_budget").run();
+    }
+    expect(put).not.toHaveBeenCalled();
   });
 });
