@@ -474,6 +474,8 @@ describe("sign-in pages", () => {
     for (const redirect of [
       "https://evil.example/cb",
       "https://claude.ai.evil.example/api/mcp/auth_callback",
+      "https://claude.ai/some/other/page",
+      "https://claude.com/api/mcp/auth_callback?next=x",
       "https://chatgpt.com/",
       "https://chatgpt.com/some/other/page",
       "https://chatgpt.com.evil.example/connector_platform_oauth_redirect",
@@ -519,7 +521,7 @@ describe("sign-in pages", () => {
     expect(((await jwt.json()) as { grant_types: string[] }).grant_types).toEqual(["authorization_code", "refresh_token"]);
     // The per-connection fallback callback.
     expect((await register(fresh(), { redirect_uris: ["https://chatgpt.com/connector/oauth/cb_8Fq-2x.Z~"] })).status).toBe(201);
-    for (const uri of [CHATGPT_REDIRECT, "https://ChatGPT.com/connector_platform_oauth_redirect", CLAUDE_REDIRECT, "https://claude.com/x"]) {
+    for (const uri of [CHATGPT_REDIRECT, "https://ChatGPT.com/connector_platform_oauth_redirect", CLAUDE_REDIRECT, "https://claude.com/api/mcp/auth_callback"]) {
       expect(isAllowedRedirectUri(uri), uri).toBe(true);
     }
 
@@ -538,6 +540,21 @@ describe("sign-in pages", () => {
       "https://chatgpt.com/connector/oauth/",
       "https://chatgpt.com/connector/oauth/a/b",
       "https://chatgpt.com/connector/oauth/a%2Fb",
+      // Claude: only its one page, on both hosts.
+      "https://claude.ai/",
+      "https://claude.com/x",
+      "https://claude.ai/api/mcp/auth_callback/",
+      "https://claude.ai/api/mcp/auth_callback/extra",
+      "https://claude.ai/api/mcp/auth_callback?next=https://evil.example",
+      "https://claude.ai/api/mcp/auth_callback?",
+      "https://claude.com/api/mcp/auth_callback#x",
+      "https://claude.ai:8443/api/mcp/auth_callback",
+      "https://claude.ai:443/api/mcp/auth_callback",
+      "https://CLAUDE.ai/api/mcp/auth_callback",
+      "https://user@claude.ai/api/mcp/auth_callback",
+      "https://evil.claude.ai/api/mcp/auth_callback",
+      "http://claude.ai/api/mcp/auth_callback",
+      "http://localhost:3118/callback",
     ]) {
       // Our own rule refuses each one, whether or not the library already did.
       expect(isAllowedRedirectUri(uri), uri).toBe(false);

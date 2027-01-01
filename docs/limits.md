@@ -9,6 +9,7 @@
 - If a clean begins in another way within about 15 seconds after your "Stop" (the button on the robot, Mi Home, the robot's own schedule), the program may take that for a robot that did not obey, and stop it once.
 - "Stop" is noted in the database before it is sent. A database that fails does not hold it up, but one that does not answer at all does: then use the button on the robot.
 - After a login with another robot, the program drops the state and the room names it saved about the old one; the history stays for up to 90 days. Confirm the times of your wet cleans again (in the panel: check them and press Save; or with `set_auto_dry`); until then there is no automatic dry clean.
+- After the sign-in, a new connection goes back only to the addresses that Anthropic and OpenAI name for it today, and to the same page on claude.com. If one of them changes its address, new connections are refused until the program is updated; apps already connected go on working. Claude Code uses an address on your own computer and is refused.
 - Room ids change when the map is rebuilt. Names given with `name_room` must then be given again.
 - The fault table is not complete: nobody has published one for the X20 Max. Unknown codes are shown as numbers and logged.
 
