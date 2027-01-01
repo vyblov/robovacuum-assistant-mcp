@@ -5,7 +5,7 @@ import { listRooms, type Room, resolveRooms } from "./rooms.ts";
 import { type AutoDryConfig, getConfig, markAddedSlots, saveConfig } from "./schedule.ts";
 import { haltAfter, haltResult, seeHalt } from "./halt.ts";
 import { clientFromEnv, type MiotClient } from "./session.ts";
-import type { JobMark, StartRequest } from "./start.ts";
+import { type JobMark, type StartRequest, stoppedByHand } from "./start.ts";
 import { addEvent, cancelSlotRetry, cancelStart, endHalt, getSetting, type Halt, startWaits } from "./store.ts";
 import { normalizeTime } from "./time.ts";
 import {
@@ -170,8 +170,8 @@ export async function startCleaning(db: D1Database, deps: Deps, { mode, rooms, r
     model_note: untestedNote(profile) ?? undefined,
     /** For the panel, which has its own words for what `detail` says. */
     wrongMode: res.wrongMode === undefined ? null : { asked: mode, status: res.wrongMode },
-    stoppedByHand: res.ran ?? false,
-    gone: res.gone ?? false,
+    stoppedByHand: stoppedByHand(res),
+    gone: res.progress === "left",
   };
 }
 

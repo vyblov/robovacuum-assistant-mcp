@@ -73,6 +73,8 @@ sequenceDiagram
   end
 ```
 
+In the code this is `worker/src/start.ts`. `judgeLook` decides what one look at the robot means, and the word `progress` says how far the start got: no reaction, reacted, set off and was stopped, running, or left the floor again.
+
 The second stop has two ways. The start or "resume" that finds, after its command has gone out, that a stop came meanwhile sends that stop again; the request of the stop sends it again when the robot still cleans about 10 seconds later. Both take the right to do so from the same row in the database, so a second stop goes out at most once for each stop, and never after a newer start or "resume" of the owner. If it does not get through, the right goes back into the row, and the next look may use it. A stop that the database took only after the command was sent gets no such right, because a newer command may have come in between. While the second stop is being sent, a new start and "resume" have to wait, because the cloud could deliver the stop after them. When the program talks to the robot directly, the commands keep their order, and only the second way is used.
 
 ## How the automation decides
