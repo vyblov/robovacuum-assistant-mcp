@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/vyblov/robovacuum-assistant-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/vyblov/robovacuum-assistant-mcp/actions/workflows/tests.yml)
 
-**MCP server and web panel for Xiaomi robot vacuums.** (MCP is how Claude and ChatGPT connect to other programs.)
+**MCP server and web panel for the Xiaomi Robot Vacuum X20 Max.** (MCP is how Claude and ChatGPT connect to other programs.)
 
 Tell Claude or ChatGPT to clean, by text or by voice, or use a web panel on your phone or computer. The program runs as a small Cloudflare Worker (a program on Cloudflare's servers), so nothing has to stay switched on at home. Without a Cloudflare account it runs [on your own computer or server](docs/home.md); there it talks to an X20 Max directly, in your home network, and needs Xiaomi's cloud only for the map.
 
-It was written for a Xiaomi Robot Vacuum X20 Max. 37 related Xiaomi models are [expected to work too](docs/models.md), but nobody has tried them yet.
+It was written for one robot, the X20 Max, and used only with that one. 37 related Xiaomi models have [experimental support](docs/models.md): on paper they take the same commands, but nobody has tried them.
 
 **Start here:** [try the demo](#web-panel) (no robot, no account) · [set up on Cloudflare](docs/cloudflare.md) · [set up on your own computer](docs/home.md)
 

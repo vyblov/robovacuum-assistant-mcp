@@ -156,7 +156,7 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
             : profile
               ? {
                   name: modelLabel(profile),
-                  support: profile.verified ? "tried on a real robot" : "should work, but has not been tried",
+                  support: profile.verified ? "tried on a real robot" : "experimental: nobody has tried it on a real robot yet",
                   note: untestedNote(profile) ?? undefined,
                   not_in_this_model: missingFunctions(profile).length ? missingFunctions(profile) : undefined,
                 }

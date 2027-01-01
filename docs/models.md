@@ -5,7 +5,7 @@ The login script ([step 6 of the setup](cloudflare.md)) reads the model code of 
 | Level | Models | What happens |
 |---|---|---|
 | Verified | Xiaomi Robot Vacuum X20 Max, `xiaomi.vacuum.d109gl` | written for and used with a real robot |
-| Expected to work, untested | the models in the table below | only the functions in that model's specification are on, and the program says that the model is untested |
+| Experimental: nobody has tried them | the models in the table below | only the functions in that model's specification are on, and the program says that the model is untested |
 | Not supported | every other model and brand | the program says so and sends nothing to the robot |
 
 The untested models have the same command numbers as the X20 Max in the [public MIoT specifications](https://miot-spec.org/miot-spec-v2/instances?status=all). That is a comparison on paper: nobody has tried them. The specification may also list a function that the robot or its dock does not have. If you own one, please report how it went with the "Model report" form under Issues.
