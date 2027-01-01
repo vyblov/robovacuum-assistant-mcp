@@ -1,5 +1,7 @@
 # Update and removal
 
+Look at [CHANGELOG.md](../CHANGELOG.md) first: if an update needs a step by hand, it is there. How to hear of a new version: [SECURITY.md](../SECURITY.md#which-version).
+
 **Update on Cloudflare**, in the folder `worker`. The two `stash` commands keep your settings in `wrangler.jsonc`:
 
 ```sh

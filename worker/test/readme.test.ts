@@ -1,5 +1,6 @@
 // The README and docs/ are what a stranger follows: their commands, names and numbers must be the ones in the files they work on.
 import { describe, expect, it } from "vitest";
+import changelogRaw from "../../CHANGELOG.md?raw";
 import composeRaw from "../../compose.yaml?raw";
 import dockerfileRaw from "../../Dockerfile?raw";
 import readmeRaw from "../../README.md?raw";
@@ -13,6 +14,7 @@ import pkgText from "../package.json?raw";
 import lockText from "../package-lock.json?raw";
 import { defaultDeps } from "../src/actions.ts";
 import { MODELS, STATUS_SETS } from "../src/models.generated.ts";
+import { APP_VERSION } from "../src/name.ts";
 import { DEFAULT_CONFIG } from "../src/schedule.ts";
 import configRaw from "../wrangler.jsonc?raw";
 
@@ -20,11 +22,12 @@ import configRaw from "../wrangler.jsonc?raw";
 const unix = (s: string) => s.replaceAll("\r\n", "\n");
 const unixAll = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([f, s]) => [f.replace("../../", ""), unix(s)]));
 const [compose, dockerfile, readme, demoConfig, config] = [composeRaw, dockerfileRaw, readmeRaw, demoConfigRaw, configRaw].map(unix) as [string, string, string, string, string];
-const pkg = JSON.parse(pkgText) as { engines: { node: string }; dependencies: Record<string, string>; scripts: Record<string, string> };
+const pkg = JSON.parse(pkgText) as { version: string; engines: { node: string }; dependencies: Record<string, string>; scripts: Record<string, string> };
 /** Every page by its path from the main folder of the project. */
 const pages: Record<string, string> = {
   "README.md": readme,
   "SECURITY.md": unix(securityRaw),
+  "CHANGELOG.md": unix(changelogRaw),
   ...unixAll(import.meta.glob<string>("../../docs/*.md", { query: "?raw", import: "default", eager: true })),
 };
 const src = Object.values(unixAll(import.meta.glob<string>("../src/*.ts", { query: "?raw", import: "default", eager: true }))).join("\n");
@@ -159,6 +162,14 @@ describe("the setup in the README and in docs/", () => {
     expect(sent.length).toBeGreaterThan(5);
     const answers: [RegExp, string][] = [[/npm run password/, "`npm run password`"], [/TIMEZONE/, "`TIMEZONE`"], [/Sign in/, "`npm run login`"]];
     for (const l of sent) expect(readme, l).toContain(answers.find(([about]) => about.test(l))?.[1] ?? "an answer to this");
+  });
+
+  it("has one version: in package.json, in the program and in the changelog", () => {
+    expect(pkg.version).toBe(APP_VERSION);
+    expect(JSON.parse(lockText).version).toBe(APP_VERSION);
+    expect(JSON.parse(lockText).packages[""].version).toBe(APP_VERSION);
+    // "Unreleased" may stand above it.
+    expect(/^## (\d\S*)/m.exec(pages["CHANGELOG.md"]!)![1]).toBe(APP_VERSION);
   });
 
   it("has a fixed version of Miniflare, as docs/architecture.md says", () => {

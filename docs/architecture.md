@@ -9,7 +9,7 @@ MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, O
 | File in `worker/src` | Role |
 |---|---|
 | `index.ts` | entry point: HTTP routes, OAuth provider, cron |
-| `name.ts` | the name of the program |
+| `name.ts` | the name and the version of the program |
 | `auth.ts` | sign-in for Claude and ChatGPT: password, GitHub or Google, and who is allowed in |
 | `password.ts` | the owner's password |
 | `panel-session.ts` | the panel's session, and signing in to it with GitHub or Google |

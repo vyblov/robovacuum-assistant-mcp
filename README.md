@@ -140,7 +140,7 @@ More: [docs/architecture.md](docs/architecture.md), with a diagram of a start an
 
 ## Security
 
-Whoever has the Xiaomi login has your whole Xiaomi account, not only the vacuum. What the program does to protect it, what it does not do, and how to report a vulnerability: [SECURITY.md](SECURITY.md).
+Whoever has the Xiaomi login has your whole Xiaomi account, not only the vacuum. What the program does to protect it, what it does not do, and how to report a vulnerability: [SECURITY.md](SECURITY.md). It also says how you hear of a fix.
 
 ## Development
 
@@ -155,6 +155,8 @@ npm run test:local
 ```
 
 The tests run in the local Workers runtime with a temporary database and a simulated robot, and send nothing to Xiaomi. `npm run test:page` runs the script of the panel without a browser. `npm run test:local` starts the program as it runs without Cloudflare; it uses `wrangler`, which sends usage statistics to Cloudflare unless `WRANGLER_SEND_METRICS=false` is set. GitHub runs all of them on every push to `main` and on every pull request, and also builds and starts the Docker image ([tests.yml](.github/workflows/tests.yml)). After changing `wrangler.jsonc`, run `npm run types`. `npm run models` rebuilds the model table (in [docs/models.md](docs/models.md) and in `src/models.generated.ts`) from the public specifications.
+
+[CHANGELOG.md](CHANGELOG.md) says what changed for people who run the program.
 
 ## Credits
 

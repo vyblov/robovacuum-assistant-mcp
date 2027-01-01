@@ -6,11 +6,13 @@ Please do not open a public issue for it. Report it privately: on the [Security 
 
 Tell what you found, how to repeat it, and what somebody could do with it. Do not send your own secrets: nothing from the folder `.secrets`, no passwords, tokens or cookies, and no device id (`did`).
 
-This is a spare-time project of one person, so there is no fixed time for an answer or a fix. Once the problem is fixed, the fix and a short description are published here, with your name if you want it.
+This is a spare-time project of one person, so there is no fixed time for an answer or a fix. Once the problem is fixed, a new release and a short description are published here, with your name if you want it.
 
 ## Which version
 
-Only the latest state of the branch `main` gets fixes. How to update: [Update and removal](docs/update.md).
+Only the latest version gets fixes. A fix comes out as a new [release](https://github.com/vyblov/robovacuum-assistant-mcp/releases), and [CHANGELOG.md](CHANGELOG.md) marks it **Security** and says what to do. The branch `main` is the latest release or newer. How to update: [Update and removal](docs/update.md).
+
+The program does not look for new versions itself. To hear about a fix, press **Watch**, **Custom** on the [page of the project](https://github.com/vyblov/robovacuum-assistant-mcp) and choose **Releases**. Without a GitHub account, follow the [feed of releases](https://github.com/vyblov/robovacuum-assistant-mcp/releases.atom) in a feed reader.
 
 ## What counts
 
