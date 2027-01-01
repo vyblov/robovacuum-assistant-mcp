@@ -16,6 +16,7 @@
     "connection": "node scripts/connection.ts",
     "password": "node scripts/password.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p local",
+    "lint": "eslint .",
     "test": "vitest run",
     "test:page": "node --test test/panel-page.test.mjs",
     "test:local": "npm run build && node --test local/robot.test.ts local/server.test.ts local/login.test.ts",
@@ -33,7 +34,10 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
     "typescript": "~5.9.3",
+    "typescript-eslint": "^8.79.0",
     "vitest": "~4.1.12",
     "wrangler": "^4.173.1"
   },

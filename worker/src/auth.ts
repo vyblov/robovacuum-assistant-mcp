@@ -143,7 +143,7 @@ export const MAX_CONSENT_FORM_BYTES = 4096;
 export async function readBodyLimited(request: Request, max: number): Promise<Uint8Array | undefined> {
   if (Number(request.headers.get("Content-Length") ?? 0) > max) return undefined;
   if (!request.body) return new Uint8Array();
-  const reader = request.body.getReader();
+  const reader = (request.body as ReadableStream<Uint8Array>).getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -534,7 +534,7 @@ export async function googleUser(
       : { status: 400, refused: "Google did not confirm the sign-in. Start connecting again." };
   }
 
-  let status = 0;
+  let status: number;
   let token: { id_token?: unknown; error?: unknown } = {};
   try {
     const res = await fetch(GOOGLE_TOKEN, {

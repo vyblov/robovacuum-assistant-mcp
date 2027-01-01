@@ -325,7 +325,7 @@ export async function renewSession(session: Session, doFetch: FetchFn = fetch, t
   }
   let j: Record<string, unknown> & { code?: number; ssecurity?: string; location?: string; passToken?: string; cUserId?: string };
   try {
-    j = JSON.parse(stripStart(text));
+    j = JSON.parse(stripStart(text)) as typeof j;
   } catch {
     throw new CloudError(`Xiaomi account server answered HTTP ${res.status}: ${text.slice(0, 120)}`);
   }

@@ -114,7 +114,7 @@ test("a request that comes one byte at a time takes no more memory than its size
         socket.write("0\r\n\r\n");
       });
       let text = "";
-      socket.setEncoding("utf8").on("data", (d) => (text += d)).on("end", () => resolve(text)).on("error", reject);
+      socket.setEncoding("utf8").on("data", (d) => (text += String(d))).on("end", () => resolve(text)).on("error", reject);
     })),
   );
   clearInterval(watch);

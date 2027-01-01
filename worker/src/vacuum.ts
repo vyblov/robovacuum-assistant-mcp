@@ -686,7 +686,7 @@ export async function startClean(client: MiotClient, req: StartRequest, t: Timin
     return refuse("The clean was not started: the robot's current carpet settings could not be read, so there would be nothing to put back afterwards. Nothing was changed.");
   }
 
-  let why: Cancelled | null = null;
+  let why: Cancelled | null;
   if (req.carpets) {
     if ((why = await cancelled())) return stopped(why);
     // First of all, so that a refusal leaves the other settings alone.
