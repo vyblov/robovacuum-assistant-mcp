@@ -8,7 +8,7 @@
 // change whenever the map is rebuilt, so the cache and the given names are keyed by the map uid.
 import { fetchMapRoomNames } from "./map.ts";
 import type { MiotClient } from "./session.ts";
-import { deleteSetting, getSetting, putSetting } from "./store.ts";
+import { changeSetting, deleteSetting, getSetting, putSetting } from "./store.ts";
 import { readRooms } from "./vacuum.ts";
 
 export type Room = { id: number; name: string | null; map_name: string | null; alias: string | null };
@@ -130,11 +130,12 @@ export async function listRooms(db: D1Database, client: MiotClient, now: number,
 }
 
 export async function setAlias(db: D1Database, mapUid: string | null, id: number, name: string | null, now: number): Promise<void> {
-  const aliases = await getAliases(db);
-  const names = aliases.mapUid === mapUid ? { ...aliases.names } : {};
-  if (name) names[String(id)] = name;
-  else delete names[String(id)];
-  await putSetting(db, "room_aliases", { mapUid, names } satisfies Aliases, now);
+  await changeSetting<Aliases>(db, "room_aliases", now, (row) => {
+    const names = row?.value.mapUid === mapUid ? { ...row.value.names } : {};
+    if (name) names[String(id)] = name;
+    else delete names[String(id)];
+    return { mapUid, names };
+  });
 }
 
 /** Lower case, no apostrophes, single spaces, and no space between a word and a number ("room 3" = "room3"). */

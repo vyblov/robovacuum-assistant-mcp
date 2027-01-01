@@ -2,7 +2,7 @@
 // both call these functions, so a robot gets the same checks from either side.
 import { forModel, needProfile, profileOf, unsupportedText, untestedNote } from "./models.ts";
 import { listRooms, type Room, resolveRooms } from "./rooms.ts";
-import { type AutoDryConfig, getConfig, markAddedSlots, saveConfig } from "./schedule.ts";
+import { type AutoDryConfig, changeConfig, getConfig, markAddedSlots } from "./schedule.ts";
 import { haltAfter, haltResult, seeHalt } from "./halt.ts";
 import { clientFromEnv, type MiotClient } from "./session.ts";
 import { type JobMark, type StartRequest, stoppedByHand } from "./start.ts";
@@ -270,27 +270,29 @@ export type AutoDryArgs = { enabled?: boolean; times?: string[]; days?: string[]
 export async function saveAutoDry(db: D1Database, deps: Deps, args: AutoDryArgs): Promise<{ before: AutoDryConfig; config: AutoDryConfig }> {
   if (unsupported(deps)) throw new Error(unsupportedText(deps.client!.model));
   await deps.client?.prepare?.(); // before saving: the times confirmed now are those of a newly connected robot
-  const c = await getConfig(db);
-  const before = { ...c };
-  if (args.enabled !== undefined) c.enabled = args.enabled;
-  if (c.enabled && !before.enabled) c.turnedOnMs = deps.now();
-  if (args.times) {
-    const times = args.times.map((t) => normalizeTime(t));
-    const bad = args.times.filter((_, i) => times[i] === null);
-    if (bad.length) throw new Error(`Not understood as a time: ${bad.join(", ")}. The format is 10:00.`);
-    c.times = [...new Set(times as string[])].sort();
-  }
-  if (args.days) c.days = parseDays(args.days);
-  if (args.times || args.days) c.addedMs = markAddedSlots(before, c, deps.now());
-  if (args.times || args.days || Object.values(args).every((v) => v === undefined)) c.timesConfirmedMs = deps.now();
-  if (args.trigger) c.trigger = args.trigger;
-  if (args.wait_minutes !== undefined) {
-    c.waitMinutes = args.wait_minutes;
-    c.windowMinutes = Math.max(c.windowMinutes, c.waitMinutes + 60);
-  }
-  if (args.suction) c.suction = args.suction === "keep" ? null : SUCTIONS[args.suction]!;
-  await saveConfig(db, c, deps.now());
+  const now = deps.now();
+  const { before, config } = await changeConfig(db, now, (was) => {
+    const c = { ...was };
+    if (args.enabled !== undefined) c.enabled = args.enabled;
+    if (c.enabled && !was.enabled) c.turnedOnMs = now;
+    if (args.times) {
+      const times = args.times.map((t) => normalizeTime(t));
+      const bad = args.times.filter((_, i) => times[i] === null);
+      if (bad.length) throw new Error(`Not understood as a time: ${bad.join(", ")}. The format is 10:00.`);
+      c.times = [...new Set(times as string[])].sort();
+    }
+    if (args.days) c.days = parseDays(args.days);
+    if (args.times || args.days) c.addedMs = markAddedSlots(was, c, now);
+    if (args.times || args.days || Object.values(args).every((v) => v === undefined)) c.timesConfirmedMs = now;
+    if (args.trigger) c.trigger = args.trigger;
+    if (args.wait_minutes !== undefined) {
+      c.waitMinutes = args.wait_minutes;
+      c.windowMinutes = Math.max(c.windowMinutes, c.waitMinutes + 60);
+    }
+    if (args.suction) c.suction = args.suction === "keep" ? null : SUCTIONS[args.suction]!;
+    return c;
+  });
   // Saved is saved: an error here does not change that, and the next save while it is off does this again.
-  if (!c.enabled) await endRetries(db, deps.now(), c, "the automation was turned off", "The automation was turned off").catch(() => {});
-  return { before, config: c };
+  if (!config.enabled) await endRetries(db, deps.now(), config, "the automation was turned off", "The automation was turned off").catch(() => {});
+  return { before, config };
 }

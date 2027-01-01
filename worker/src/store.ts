@@ -71,6 +71,23 @@ export async function putSetting(db: D1Database, key: string, value: unknown, no
   await settingWrite(db, key, value, now).run();
 }
 
+/**
+ * Changes a setting that is made of several parts without losing a part that another request saves at the same moment: it is
+ * written only while the row is still the one that was read, else read and changed again. So `change` may run more than once.
+ */
+export async function changeSetting<T>(db: D1Database, key: string, now: number, change: (row: { value: T; updatedMs: number } | null) => T): Promise<void> {
+  for (let tries = 0; tries < 10; tries++) {
+    const row = await db.prepare("SELECT value, updated_ms FROM settings WHERE key = ?").bind(key).first<{ value: string; updated_ms: number }>();
+    const value = JSON.stringify(change(row && { value: JSON.parse(row.value) as T, updatedMs: row.updated_ms }));
+    const res = await (row
+      ? db.prepare("UPDATE settings SET value = ?, updated_ms = ? WHERE key = ? AND value = ?").bind(value, now, key, row.value)
+      : db.prepare("INSERT OR IGNORE INTO settings (key, value, updated_ms) VALUES (?, ?, ?)").bind(key, value, now)
+    ).run();
+    if ((res.meta.changes ?? 0) > 0) return;
+  }
+  throw new Error("Nothing was saved, because other changes came at the same moment. Try again.");
+}
+
 export async function deleteSetting(db: D1Database, key: string): Promise<void> {
   await db.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
 }
