@@ -2,9 +2,22 @@
 
 /**
  * The start a request or a cron run is sending and checking right now. Deleting the row cancels it (cancelStart).
- * `restore`: no start, but settings that are being put back.
+ * `restore`: no start, but settings that are being put back. With `halt`: a stop that is being sent once more.
  */
-export type StartInProgress = { id: string; untilMs: number; restore?: true };
+export type StartInProgress = { id: string; untilMs: number; restore?: true; halt?: true };
+
+/** The commands that end a clean or hold it. */
+export type HaltCommand = "stop" | "pause" | "dock";
+
+/**
+ * The owner's last stop, pause or "to the dock". The row is there only while nothing newer has gone to the robot: a
+ * start and "resume" delete it. `starting`: a start was on its way to the robot then. `again`: what the program
+ * sent after it by itself, at most once.
+ */
+export type Halt = { id: string; command: HaltCommand; starting: number; again?: { command: "stop" | "dock"; ms: number } };
+
+/** So long the program looks at the robot after such a command. */
+export const HALT_LOOK_MS = 15_000;
 
 export type EventRow = { id: number; at_ms: number; kind: string; message: string; data: string | null };
 export type Observation = {
@@ -199,7 +212,7 @@ export async function whyCancelled(db: D1Database, id: string, slotMs?: number):
 }
 
 /** Writes the setting (or deletes it, for null), unless a stop ended the claim `id`: nothing changes then. */
-export async function putClaimed(db: D1Database, id: string, key: "pending_start" | "pending_restore", value: unknown, now: number): Promise<void> {
+export async function putClaimed(db: D1Database, id: string, key: "pending_start" | "pending_restore" | "halt", value: unknown, now: number): Promise<void> {
   if (value === null) {
     await db.prepare(`DELETE FROM settings WHERE key = ? AND ${MINE}`).bind(key, id).run();
     return;
@@ -217,13 +230,58 @@ export async function releaseStart(db: D1Database, id: string): Promise<void> {
   await db.prepare("DELETE FROM settings WHERE key = 'start_in_progress' AND json_extract(value, '$.id') = ?").bind(id).run();
 }
 
+/** A start that is being checked now, or that waits to be confirmed or sent again. One that was stopped by hand (`ran`) is over. */
+const START_WAITS =
+  "(key = 'pending_start' AND json_extract(value, '$.ran') IS NULL) " +
+  "OR (key = 'start_in_progress' AND json_extract(value, '$.restore') IS NULL AND json_extract(value, '$.untilMs') > ?)";
+
 /**
  * The owner stops the robot: neither the start being checked now nor the one waiting for a re-send goes on. The
  * time is kept for the scheduled cleans that are not decided yet (handleSlot). One batch, so a start that begins
- * right after it already sees the time.
+ * right after it already sees the time. `halt`: null for stopping the pre-wash, which nobody repeats. Returns whether
+ * a start was on its way to the robot; a second press of Stop takes that over from the first one.
  */
-export async function cancelStart(db: D1Database, now: number): Promise<void> {
-  await db.batch([settingWrite(db, "last_stop_ms", now, now), db.prepare("DELETE FROM settings WHERE key IN ('start_in_progress', 'pending_start')")]);
+export async function cancelStart(db: D1Database, now: number, halt: Pick<Halt, "id" | "command"> | null): Promise<boolean> {
+  const out = await db.batch<{ value: string }>([
+    settingWrite(db, "last_stop_ms", now, now),
+    ...(halt
+      ? [
+          db
+            .prepare(
+              "INSERT INTO settings (key, value, updated_ms) SELECT 'halt', json_object('id', ?, 'command', ?, 'starting', " +
+                `EXISTS (SELECT 1 FROM settings WHERE ${START_WAITS} OR (key = 'halt' AND json_extract(value, '$.starting') AND updated_ms > ?))), ? WHERE true ` +
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms RETURNING value",
+            )
+            .bind(halt.id, halt.command, now, now - HALT_LOOK_MS, now),
+        ]
+      : []),
+    // A stop that is just being sent once more keeps the next start waiting, whatever comes meanwhile.
+    db.prepare("DELETE FROM settings WHERE key = 'pending_start' OR (key = 'start_in_progress' AND json_extract(value, '$.halt') IS NULL)"),
+  ]);
+  return !!halt && !!(JSON.parse(out[1]!.results[0]!.value) as Halt).starting;
+}
+
+/**
+ * Takes the right to send the last halting command once more, and returns what to send; null when it was sent again
+ * already, or when something newer has gone to the robot. `id`: only if it is still this command. A pause becomes a
+ * stop: it is not known what a second pause does.
+ */
+export async function takeHalt(db: D1Database, now: number, id: string | null): Promise<Required<Halt> | null> {
+  const row = await db
+    .prepare(
+      "UPDATE settings SET value = json_set(value, '$.again', json_object('command', iif(json_extract(value, '$.command') = 'dock', 'dock', 'stop'), 'ms', ?)) " +
+        "WHERE key = 'halt' AND json_extract(value, '$.again') IS NULL AND json_extract(value, '$.id') = COALESCE(?, json_extract(value, '$.id')) RETURNING value",
+    )
+    .bind(now, id)
+    .first<{ value: string }>();
+  return row ? (JSON.parse(row.value) as Required<Halt>) : null;
+}
+
+/** "Resume" is newer than the last stop, so that one is not sent again. Returns false, and changes nothing, while it is just being sent. */
+export async function endHalt(db: D1Database, now: number): Promise<boolean> {
+  const sending = "EXISTS (SELECT 1 FROM settings WHERE key = 'start_in_progress' AND json_extract(value, '$.halt') AND json_extract(value, '$.untilMs') > ?)";
+  const [free] = await db.batch([db.prepare(`SELECT 1 WHERE NOT ${sending}`).bind(now), db.prepare(`DELETE FROM settings WHERE key = 'halt' AND NOT ${sending}`).bind(now)]);
+  return free!.results.length > 0;
 }
 
 /**
@@ -238,22 +296,15 @@ export async function cancelSlotRetry(db: D1Database, sinceMs: number, why: stri
   return retry!.results.map((r) => r.key.slice(r.key.indexOf("T") + 1)).sort(); // the key is "2026-12-12T10:00"
 }
 
-/** Is a start being checked now, or waiting to be confirmed or sent again? One that was stopped by hand (`ran`) is over. */
+/** Is a start being checked now, or waiting to be confirmed or sent again? */
 export async function startWaits(db: D1Database, now: number): Promise<boolean> {
-  const row = await db
-    .prepare(
-      "SELECT 1 AS hit FROM settings WHERE (key = 'pending_start' AND json_extract(value, '$.ran') IS NULL) " +
-        "OR (key = 'start_in_progress' AND json_extract(value, '$.restore') IS NULL AND json_extract(value, '$.untilMs') > ?) LIMIT 1",
-    )
-    .bind(now)
-    .first();
-  return row !== null;
+  return (await db.prepare(`SELECT 1 AS hit FROM settings WHERE ${START_WAITS} LIMIT 1`).bind(now).first()) !== null;
 }
 
 // ---- another robot ----
 
 /** Everything in the settings that belongs to one robot; the automation's own settings stay. */
-const ROBOT_SETTINGS = ["start_in_progress", "pending_start", "pending_restore", "last_faults", "rooms", "rooms_map_attempt", "room_aliases", "robot_schedule_raw", "robot_schedule_read_ms", "odd_seen_ms", "last_stop_ms", "hand_stop_ms"];
+const ROBOT_SETTINGS = ["start_in_progress", "halt", "pending_start", "pending_restore", "last_faults", "rooms", "rooms_map_attempt", "room_aliases", "robot_schedule_raw", "robot_schedule_read_ms", "odd_seen_ms", "last_stop_ms", "hand_stop_ms"];
 
 /**
  * A new login picked another robot: what was read from or left to do on the old one must not reach the

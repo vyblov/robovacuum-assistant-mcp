@@ -29,6 +29,22 @@ export function mcpDeps(robot: MiotClient | null, clock: Clock, over: Partial<De
   return { client: robot, now: clock.now, sleep: clock.sleep, tz: TZ, startTimeoutMs: 25_000, pollMs: 5_000, ...over };
 }
 
+/** The database with `around` in the way of every question to it. */
+export function hookedDb(around: <T>(ask: () => Promise<T>) => Promise<T>): D1Database {
+  type Wrapped = { st: D1PreparedStatement };
+  const wrap = (st: D1PreparedStatement): unknown => ({
+    st,
+    bind: (...args: unknown[]) => wrap(st.bind(...args)),
+    first: () => around(() => st.first()),
+    run: () => around(() => st.run()),
+    all: () => around(() => st.all()),
+  });
+  return {
+    prepare: (sql: string) => wrap(env.DB.prepare(sql)),
+    batch: (list: Wrapped[]) => around(() => env.DB.batch(list.map((x) => x.st))),
+  } as unknown as D1Database;
+}
+
 export async function resetDb(): Promise<void> {
   await env.DB.batch(["settings", "events", "observations", "slots", "auth_budget"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 }

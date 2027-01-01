@@ -247,19 +247,21 @@ describe("MCP tools", () => {
       }
     });
 
-    it("says so when it could not be seen whether a stop worked", async () => {
+    it("looks no more once a stop came: that is for the one who sent the stop", async () => {
       robot.startSteps = [{ status: 16 }];
       const at = clock.now() + 7000;
+      let asked = 0;
+      const getProps = robot.getProps.bind(robot);
       const sleep = async (ms: number) => {
         await clock.sleep(ms);
-        if (robot.offline || clock.now() < at) return;
+        if (asked || clock.now() < at) return;
         await callTool("vacuum_command", { command: "stop" }, mcpDeps(robot, clock));
-        robot.offline = true;
+        robot.getProps = async (props) => (asked++, getProps(props));
+        asked = 1;
       };
       const { data } = await callTool("start_cleaning", { mode: "dry" }, mcpDeps(robot, clock, { sleep }));
-      expect(data.result).toBe("cancelled");
-      expect(data.detail).toContain("it could not be seen whether the robot has stopped");
-      expect(data.detail).not.toContain("is cleaning now");
+      expect(data).toMatchObject({ result: "cancelled", detail: expect.stringContaining("If the robot sets off all the same") });
+      expect(asked).toBe(1); // none after the stop
     });
   });
 
@@ -522,7 +524,7 @@ describe("MCP tools", () => {
 
   it("start_cleaning has no fields that are for the panel only", async () => {
     const { data } = await callTool("start_cleaning", { mode: "dry" }, mcpDeps(robot, clock));
-    for (const key of ["wrongMode", "moving", "stoppedByHand", "gone", "unseen"]) expect(data).not.toHaveProperty(key);
+    for (const key of ["wrongMode", "stoppedByHand", "gone"]) expect(data).not.toHaveProperty(key);
   });
 
   it("vacuum_command empty_dust leaves a start the Worker would re-send alone", async () => {

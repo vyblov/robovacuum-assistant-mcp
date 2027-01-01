@@ -1021,20 +1021,12 @@ test("a start in another mode than asked is said in both languages, for the time
   assert.equal(usual.toast(), "The robot is moving.");
 });
 
-test("a cancelled start with the robot cleaning, and one that was stopped by hand, are told as they are", async () => {
+test("a start that was stopped by hand, and one that is over already, are told as they are", async () => {
   const cases = [
-    ["en", { ok: false, code: "cancelled", moving: 16, stoppedByHand: false }, /^The start was cancelled, but the robot is cleaning now\..*press Stop again\.$/],
-    ["uk", { ok: false, code: "cancelled", moving: 16, stoppedByHand: false }, /^Запуск скасовано, але робот зараз прибирає\..*натисніть «Стоп» ще раз\.$/],
-    ...[7, 12].flatMap((moving) => [
-      ["en", { ok: false, code: "cancelled", moving, stoppedByHand: false }, /^The start was cancelled, but the dock is still working on it\. If the robot sets off, press Stop again\.$/],
-      ["uk", { ok: false, code: "cancelled", moving, stoppedByHand: false }, /^Запуск скасовано, але база ще працює над ним\. Якщо робот поїде, натисніть «Стоп» ще раз\.$/],
-    ]),
-    ["en", { ok: true, code: "accepted", moving: null, stoppedByHand: true }, /^The robot set off, but it is no longer cleaning.*stopped it.*The start is not sent again\.$/],
-    ["uk", { ok: true, code: "accepted", moving: null, stoppedByHand: true }, /^Робот рушив, але вже не прибирає.*зупинили.*Повторно запуск не надсилається\.$/],
+    ["en", { ok: true, code: "accepted", stoppedByHand: true }, /^The robot set off, but it is no longer cleaning.*stopped it.*The start is not sent again\.$/],
+    ["uk", { ok: true, code: "accepted", stoppedByHand: true }, /^Робот рушив, але вже не прибирає.*зупинили.*Повторно запуск не надсилається\.$/],
   ];
   cases.push(
-    ["en", { ok: false, code: "cancelled", moving: null, unseen: true }, /^The start was cancelled, but the program could not see whether the robot has stopped\..*press Stop again\.$/],
-    ["uk", { ok: false, code: "cancelled", moving: null, unseen: true }, /^Запуск скасовано, але не видно, чи робот зупинився\..*натисніть «Стоп» ще раз\.$/],
     ["en", { ok: true, code: "started", gone: true, wrongMode: { asked: "dry", status: 16 } }, /^The robot set off, but it is not cleaning the floor now\. You see at the top what it is doing\.$/],
     ["uk", { ok: true, code: "started", gone: true, wrongMode: { asked: "dry", status: 16 } }, /^Робот поїхав, але зараз підлогу не прибирає\. Що він робить, видно вгорі\.$/],
     ["en", { ok: true, code: "started", gone: true, notApplied: ['suction "max": refused'] }, /what it is doing\.\nNot changed: suction "max": refused\.$/],
@@ -1043,14 +1035,14 @@ test("a cancelled start with the robot cleaning, and one that was stopped by han
     const p = await open({ lang, on: { "/api/clean": () => ({ notApplied: [], wrongMode: null, detail: "Not for the page.", ...answer }) } });
     await p.press("start");
     assert.match(p.toast(), says);
-    assert.equal(p.server.scrolls, answer.moving || answer.unseen || answer.gone ? 1 : 0, "up to Stop");
+    assert.equal(p.server.scrolls, answer.gone ? 1 : 0, "up to Stop");
     await p.pass(14_000);
     assert.match(p.toast(), says);
     // It can be closed: on a small screen it may lie over a button.
     await p.press("toast");
     assert.equal(p.toast(), "");
   }
-  for (const [answer, says] of [[{ ok: false, code: "cancelled", moving: null, stoppedByHand: false }, /^The start was cancelled\.$/], [{ ok: true, code: "accepted", moving: null, stoppedByHand: false }, /has not moved yet/]]) {
+  for (const [answer, says] of [[{ ok: false, code: "cancelled", stoppedByHand: false }, /^The start was cancelled\.$/], [{ ok: true, code: "accepted", stoppedByHand: false }, /has not moved yet/]]) {
     const p = await open({ on: { "/api/clean": () => answer } });
     await p.press("start");
     assert.match(p.toast(), says);
@@ -1159,7 +1151,7 @@ test("after an accepted Stop the page no longer says that it waits for the robot
     assert.doesNotMatch(p.text("sub"), /waiting/);
     assert.equal(p.text("sum"), "Cancelling the start…");
     assert.deepEqual(p.buttons("halt"), ["stop"], "Stop can still be pressed");
-    clean.give({ ok: false, code: "cancelled", moving: null });
+    clean.give({ ok: false, code: "cancelled" });
     await p.settle();
     assert.doesNotMatch(p.text("sum"), /Cancelling/);
     // The next start is told as usual.
@@ -1168,6 +1160,46 @@ test("after an accepted Stop the page no longer says that it waits for the robot
     assert.equal(p.text("sum"), "Checking that the robot moves…");
     assert.match(p.text("sub"), /waiting for the robot to move/);
   }
+});
+
+test("Stop, Pause and To the dock say what the robot did", async () => {
+  const START = [" But a start was on its way before it: if the robot still sets off, press Stop again.", " Але перед цим прибирання вже запускали: якщо робот усе ж поїде, натисніть «Стоп» ще раз."];
+  const said = [
+    ["stop", { obeyed: true, status: 1 }, "Stop: the robot is not cleaning any more.", "«Стоп»: робот більше не прибирає."],
+    ["pause", { obeyed: true, status: 5 }, "Pause: the robot stands still.", "«Пауза»: робот стоїть."],
+    ["dock", { obeyed: true, status: 6 }, "To the dock: the robot is on its way to the dock or there already.", "«На базу»: робот їде на базу або вже на ній."],
+    ["stop", { obeyed: true, status: 9, starting: true }, `Stop: the robot is not cleaning any more.${START[0]}`, `«Стоп»: робот більше не прибирає.${START[1]}`],
+    ["stop", { obeyed: false, status: 4 }, "Stop: the command was sent, but the robot goes on. Press it again, or press the button on the robot.", "«Стоп»: команду надіслано, але робот їде далі. Спробуйте ще раз або натисніть кнопку на самому роботі."],
+    ["stop", { obeyed: false, status: 4, late: true }, "Stop: the robot did not obey, so the program has just sent the command once more. Look at what it is doing.", "«Стоп»: робот не послухався, тож програма щойно надіслала команду ще раз. Гляньте, що він робить."],
+    ["dock", { obeyed: false, status: 5 }, "To the dock: the command was sent, but the robot has not set off to the dock.", "«На базу»: команду надіслано, але робот не поїхав на базу."],
+    ["dock", { obeyed: false, status: 4 }, "To the dock: the command was sent, but the robot goes on. Press it again, or press the button on the robot.", "«На базу»: команду надіслано, але робот їде далі. Спробуйте ще раз або натисніть кнопку на самому роботі."],
+    ["stop", { obeyed: null, status: 7 }, "Stop: the command was sent, but the dock is still working. If the robot sets off, press Stop again.", "«Стоп»: команду надіслано, але база ще працює. Якщо робот поїде, натисніть «Стоп» ще раз."],
+    ["stop", { obeyed: null, status: null }, "Stop: the command was sent, but the program could not see whether the robot obeyed. Look at the robot.", "«Стоп»: команду надіслано, але не видно, чи робот послухався. Гляньте на нього."],
+    ["stop", { obeyed: null, status: null, newer: true }, "Stop: another command came after it.", "«Стоп»: після цього надійшла інша команда."],
+  ];
+  for (const [c, got, en, uk] of said) {
+    for (const [lang, text] of [["en", en], ["uk", uk]]) {
+      const ok = got.obeyed !== false;
+      const p = await open({ lang, state: { ...newState(), robot: VACUUMING }, on: { "/api/command": () => ({ ok, code: ok ? "accepted" : "not_obeyed", detail: "", ...got }) } });
+      await p.command(c);
+      assert.equal(p.toast(), text);
+      assert.equal(p.server.scrolls, got.obeyed || got.newer ? 0 : 1, "up to Stop when the owner has to act");
+    }
+  }
+});
+
+test("the answer to an older command does not hide what the page says about the newer one", async () => {
+  const pause = held();
+  const stop = held();
+  const p = await open({ state: { ...newState(), robot: VACUUMING }, on: { "/api/command": ({ command }) => (command === "pause" ? pause : stop).promise } });
+  await p.command("pause");
+  await p.command("stop");
+  pause.give({ ok: true, code: "accepted", obeyed: null, status: null, newer: true });
+  await p.settle();
+  assert.equal(p.toast(), "Stop: sending, then looking whether the robot obeys…");
+  stop.give({ ok: true, code: "accepted", obeyed: true, status: 2 });
+  await p.settle();
+  assert.equal(p.toast(), "Stop: the robot is not cleaning any more.");
 });
 
 test("Stop does not wait for another command, and two quick presses send it once", async () => {
@@ -1181,7 +1213,7 @@ test("Stop does not wait for another command, and two quick presses send it once
   button.fire("click"); // the same button, before the page could be drawn again
   await p.settle();
   assert.deepEqual(p.sent("/api/command"), [{ command: "pause" }, { command: "stop" }]);
-  assert.equal(p.toast(), "Stop: sending…");
+  assert.equal(p.toast(), "Stop: sending, then looking whether the robot obeys…");
   // No answer at all: after a few seconds it can be pressed again.
   await p.pass(5000);
   assert.deepEqual(p.buttons("acts"), ["pause", "stop", "dock"]);

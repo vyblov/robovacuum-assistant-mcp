@@ -74,7 +74,7 @@ describe("commands and states", () => {
     const deps = mcpDeps(client(), new Clock(T0));
     const r = await startCleaning(env.DB, deps, { mode: "dry" });
     expect(r.result).toBe("started");
-    expect(await runCommand(env.DB, deps, "stop")).toEqual({ ok: true, detail: 'The command "stop the clean" was accepted.' });
+    expect(await runCommand(env.DB, deps, "stop")).toEqual({ ok: true, obeyed: true, status: 2, detail: 'The command "stop the clean" was accepted, and the robot is not moving (now: charging).' });
     expect((await runTick(env.DB, tickDeps(client(), new Clock(T0)))).ok).toBe(true);
     expect(out).not.toHaveBeenCalled();
     out.mockRestore();
