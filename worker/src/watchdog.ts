@@ -11,6 +11,7 @@
 import { forModel, isUnfamiliar, SLEEPING } from "./models.ts";
 import { damagedLogin, itemOk, type MiotClient } from "./session.ts";
 import { type AutoDryConfig, dueSlots, getConfig, type Slot } from "./schedule.ts";
+import { AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSettings, type SlotSigns, slotSigns } from "./slot.ts";
 import {
   addEvent,
   addObservation,
@@ -22,7 +23,6 @@ import {
   getSlot,
   lastEventOfKind,
   lastObservationBefore,
-  type Observation,
   observationsBetween,
   observationsSince,
   observationWithArea,
@@ -32,6 +32,7 @@ import {
   reclaimSlot,
   releaseStart,
   sawStatusSince,
+  type SlotOutcome,
   type SlotRow,
   type StartInProgress,
   updateSlot,
@@ -125,23 +126,7 @@ const PENDING_START_GIVE_UP_MS = 20 * 60_000;
 /** On top of the time a start is checked for: reading the robot, changing its settings, slow answers. */
 const START_IN_PROGRESS_EXTRA_MS = 60_000;
 const ERROR_EVENT_REPEAT_MS = 6 * 3_600_000;
-const LOW_BATTERY = 20;
-/**
- * Longest gap between two observations that still counts as "watched the whole time": one missed
- * 5-minute tick is fine, because a job that ran in the gap still changes the last-job area/duration.
- */
-const MAX_GAP_MS = 12 * 60_000;
 const SLOT_MAX_ERRORS = 3;
-/** The robot left the dock: a job ran (pause alone is not proof, 14 can be drying after an earlier job). */
-const AWAY = [...FLOOR, 6, 13] as const;
-/** The station worked mid-job (mop washing): proof of a job unless a no-water fault explains it. */
-const STATION_JOB = [7, 12] as const;
-/** Idle (standby): on the dock the robot shows 2 or 9, so after a stop in the middle of a room this may be the floor. */
-const IDLE = 1;
-/** Surely on the dock: charging, charged, station work, drying. (Error 15 can also mean stuck on the floor.) */
-const AT_DOCK = [2, 9, 7, 12, 14] as const;
-/** Statuses that do not tell whether the robot is on the dock: idle, pause, firmware update, error. */
-const PLACE_UNKNOWN = [IDLE, 5, 11, 15] as const;
 
 // ---- remembering what a start changed ----
 
@@ -274,7 +259,7 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
       sending: () => putClaimed(db, id, "halt", null, t.now()),
       stopAgain,
     });
-    // Seen between two ticks, so no observation has it (see handleSlot).
+    // Seen between two ticks, so no observation has it (see slotSigns).
     if (res.unclear || isUnfamiliar(res.status)) await putSetting(db, "odd_seen_ms", t.now(), t.now());
     if (res.outcome === "cancelled") {
       // The answer says that nothing is sent again: also not after the automation is turned on once more.
@@ -357,35 +342,6 @@ async function noteSchedule(db: D1Database, now: number, s: RobotState, cfg: Aut
   );
 }
 
-/** The last-job area/duration an observation shows. */
-const markOf = (o: Observation): JobMark => ({ area: o.area, timeS: o.clean_s });
-
-/** Live faults that mean "no water" (the latched 2.3 never counts). */
-function waterFaults(s: RobotState, cfg: AutoDryConfig): number[] {
-  return s.faultsFromLatched ? [] : s.faults.filter((f) => cfg.waterCodes.includes(f));
-}
-
-/** Was any live fault reported now or since `fromMs`? (Observations keep live faults only.) */
-function faultSince(observations: Observation[], fromMs: number, s: RobotState): boolean {
-  if (!s.faultsFromLatched && s.faults.length > 0) return true;
-  return observations.some((o) => o.at_ms >= fromMs && o.faults.length > 0);
-}
-
-type Evidence = "running" | "away" | "station" | "mark" | null;
-
-/**
- * Did a job run since `fromMs`, judging by statuses seen and by the last-job area/duration?
- * `faultExplains`: a fault was reported meanwhile, so station work and a changed duration may be a
- * refused job; then only leaving the dock or a new cleaned area count. A pause alone never counts.
- */
-function jobEvidence(observations: Observation[], fromMs: number, before: JobMark | null, s: RobotState, faultExplains: boolean): Evidence {
-  if (isIn(s.status, FLOOR)) return "running";
-  const seen = observations.filter((o) => o.at_ms >= fromMs);
-  if (seen.some((o) => isIn(o.status, AWAY))) return "away";
-  if (!faultExplains && seen.some((o) => isIn(o.status, STATION_JOB))) return "station";
-  return markChanged(before, { area: s.areaM2, timeS: s.cleaningS }, !faultExplains) ? "mark" : null;
-}
-
 // ---- unfinished work ----
 
 /** Returns true when it sent a command (the tick then stops: its robot state is out of date). */
@@ -421,7 +377,7 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
     // It may have cleaned, or been stopped or sent home by the owner: a second command could undo that.
     if (!giveUp && !isIn(s.status, DOCKED_IDLE) && s.status !== 5) return false;
     await deleteSetting(db, "pending_start");
-    // This was a stop at the robot or in Mi Home, and it counts for the scheduled cleans like a stop command (handleSlot).
+    // This was a stop at the robot or in Mi Home, and it counts for the scheduled cleans like a stop command (slotSigns).
     // A fault may explain why the robot did not leave the dock (a refused clean), not why it came back.
     // When the stop came is known only for `ran`; else it may have been just now.
     if ((p.ran || (p.reacted && !fault)) && !odd) await putSetting(db, "hand_stop_ms", p.ran ? p.requestedMs : now, now);
@@ -581,37 +537,14 @@ export async function lastPlaceIsDock(db: D1Database, atMs: number, live: JobMar
   return (await placeBefore(db, atMs, live)) === "dock";
 }
 
-/** The live faults for the end of a sentence, or nothing. */
-const andFaults = (s: RobotState) => (s.faultsFromLatched || !s.faults.length ? "" : `; the robot reports: ${s.faults.map(faultText).join("; ")}`);
-
-/** What the robot does now, with its live faults. */
-const nowText = (s: RobotState) => `${statusText(s.status)}${andFaults(s)}`;
-
-function reasonText(water: number[], s: RobotState): string {
-  if (water.length) return `no water: ${water.map(faultText).join("; ")}`;
-  if (s.faultsFromLatched) return "the list of the robot's faults could not be read";
-  if (s.faults.length) return `the robot reported: ${s.faults.map(faultText).join("; ")}`;
-  return "the robot reported no faults";
-}
-
 /** Records the slot's outcome; a slot left for retry is taken over. Returns false if another run decided first. */
-async function decide(db: D1Database, slot: Slot, existing: SlotRow | null, outcome: string, detail: string | null, now: number): Promise<boolean> {
+async function decide(db: D1Database, slot: Slot, existing: SlotRow | null, outcome: SlotOutcome, detail: string | null, now: number): Promise<boolean> {
   if (existing?.outcome === "retry") {
     if (!(await reclaimSlot(db, slot.key, "retry", outcome, now))) return false;
     await updateSlot(db, slot.key, outcome, detail, now);
     return true;
   }
   return decideSlot(db, { key: slot.key, at_ms: slot.atMs, outcome, detail }, now);
-}
-
-/** Do the observations cover the time from just before the slot until now without gaps? */
-function coverage(observations: Observation[], atMs: number, now: number): boolean {
-  const before = [...observations].reverse().find((o) => o.at_ms <= atMs);
-  if (!before) return false;
-  const times = observations.filter((o) => o.at_ms >= before.at_ms).map((o) => o.at_ms);
-  times.push(now);
-  for (let i = 1; i < times.length; i++) if (times[i]! - times[i - 1]! > MAX_GAP_MS) return false;
-  return true;
 }
 
 const errorCount = (row: SlotRow | null) => Number.parseInt(row?.detail ?? "0", 10) || 0;
@@ -635,157 +568,39 @@ async function takeOverStuckStart(db: D1Database, slot: Slot, existing: SlotRow,
   return { ...existing, outcome: "retry", detail: String(errors), decided_ms: now };
 }
 
-/** What a slot is decided by, read in one statement. */
-type SlotSettings = { odd_seen_ms: number; last_stop_ms: number; hand_stop_ms: number; pending_start: PendingStart; start_in_progress: StartInProgress; robot_schedule_changed_ms: number };
+async function readSlotFacts(db: D1Database, s: RobotState, cfg: AutoDryConfig, slot: Slot, triedBefore: boolean, now: number): Promise<SlotFacts> {
+  const observations = await observationsSince(db, slot.atMs - MAX_GAP_MS);
+  const saved = await getSettings<SlotSettings>(db, "odd_seen_ms", "last_stop_ms", "hand_stop_ms", "pending_start", "start_in_progress", "robot_schedule_changed_ms");
+  const lastJob = observations.findLast((o) => o.at_ms <= slot.atMs && o.area !== null) ?? (await observationWithArea(db, slot.atMs));
+  const place = isIn(s.status, PLACE_UNKNOWN) ? await placeBefore(db, slot.atMs) : null;
+  return { slot, now, triedBefore, cfg, robot: s, observations, lastJob, place, saved };
+}
 
+/** Decides about one scheduled clean (the rules are in slot.ts) and carries it out. Returns true when it tried to start the dry clean. */
 async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg: AutoDryConfig, slot: Slot, deps: TickDeps): Promise<boolean> {
   let existing = await getSlot(db, slot.key);
   if (existing?.outcome === "starting") existing = await takeOverStuckStart(db, slot, existing, deps);
   if (existing && existing.outcome !== "retry") return false;
-  const now = deps.now();
-  const lastChance = now + 5 * 60_000 > slot.atMs + cfg.windowMinutes * 60_000;
-  const water = waterFaults(s, cfg);
+  const facts = await readSlotFacts(db, s, cfg, slot, !!existing, deps.now());
+  const signs = slotSigns(facts);
+  const decision = judge(signs);
+  if (decision === "wait") return false;
+  if (decision === "start") return startInstead(db, client, facts, signs, existing, deps);
+  const { outcome, detail, kind, message, data } = closingOf(decision, facts);
+  if (await decide(db, slot, existing, outcome, detail, facts.now)) await addEvent(db, facts.now, kind, message, data);
+  return false;
+}
 
-  const observations = await observationsSince(db, slot.atMs - MAX_GAP_MS);
-  const saved = await getSettings<SlotSettings>(db, "odd_seen_ms", "last_stop_ms", "hand_stop_ms", "pending_start", "start_in_progress", "robot_schedule_changed_ms");
-  const oddMs = saved.odd_seen_ms ?? 0;
-  /** Seen in a status this program cannot judge: maybe the scheduled clean itself. Then nothing, not even a no-water fault, shows that the robot stayed on the dock. */
-  const odd = observations.some((o) => o.at_ms >= slot.atMs - 60_000 && isUnfamiliar(o.status)) || oddMs >= slot.atMs - 60_000;
-  // A tick that did not learn a usable status watched nothing.
-  const covered = coverage(observations.filter((o) => o.status !== null && !isUnfamiliar(o.status)), slot.atMs, now);
-  // The last-job area/duration from before the slot, however old: it still shows a job that ran during an outage.
-  const ref = observations.findLast((o) => o.at_ms <= slot.atMs && o.area !== null) ?? (await observationWithArea(db, slot.atMs));
-  /** The reference was taken just before the slot (not before a long outage). */
-  const refNear = !!ref && ref.at_ms >= slot.atMs - MAX_GAP_MS;
-  /** With a fault in between only the area tells (see jobEvidence), so it must be known on both sides. */
-  const comparable = !!ref && s.areaM2 !== null;
-  const mark = ref ? markOf(ref) : null;
-  const fromMs = slot.atMs - 60_000;
-  const evidence = jobEvidence(observations, fromMs, mark, s, faultSince(observations, fromMs, s));
-  if (evidence) {
-    // Station work alone, while the live fault list did not read, may still be a refused clean: look again next tick.
-    if (evidence === "station" && s.faultsFromLatched && !lastChance) return false;
-    if (evidence === "mark" && !refNear) {
-      // Only a changed last job against a reference from before an outage: some job ran during the outage,
-      // maybe before the slot. Neither "started" nor a dry clean can be justified.
-      if (await decide(db, slot, existing, "skipped", "the robot cleaned during a gap in the data", now)) {
-        await addEvent(
-          db,
-          now,
-          "auto_dry_skipped",
-          `It is not clear whether the scheduled clean at ${slot.time} started: there is no data for that time, and the robot cleaned something during the gap. No dry clean was started.`,
-        );
-      }
-      return false;
-    }
-    // Whose clean it was is not known: the scheduled one, one the owner started, or a dry clean of this program that the cloud did not confirm.
-    const what = evidence === "station" ? "the dock was working, as it does when a wet clean begins" : "the robot was cleaning";
-    if (await decide(db, slot, existing, "started", `${what}; it may have been another clean`, now)) {
-      const then = existing ? "the program will not try again to start a dry clean" : "no dry clean was started";
-      await addEvent(db, now, "schedule_ok", `At about ${slot.time} or later ${what}, so ${then} instead of the scheduled clean.`);
-    }
-    return false;
-  }
-  // The owner did not want the robot to clean then. Any stop since the scheduled time counts: what it was for is not known.
-  const byCommand = (saved.last_stop_ms ?? 0) >= slot.atMs;
-  if (byCommand || (saved.hand_stop_ms ?? 0) >= slot.atMs) {
-    if (await decide(db, slot, existing, "skipped", byCommand ? "stopped by a command" : "the robot may have been stopped by hand", now)) {
-      const what = byCommand ? `A stop command came at ${slot.time} or later` : `Somebody may have stopped the robot by hand at about ${slot.time} or later`;
-      await addEvent(db, now, "auto_dry_skipped", `${what}, so no dry clean was started instead of the scheduled clean.`);
-    }
-    return false;
-  }
-  // A start (usually the owner's own) is being checked or waits to be confirmed: never send the dry clean over it.
-  if (saved.pending_start || (saved.start_in_progress?.untilMs ?? 0) > now) {
-    if (lastChance && (await decide(db, slot, existing, "skipped", "another start is not confirmed yet", now))) {
-      await addEvent(db, now, "auto_dry_skipped", `The scheduled clean at ${slot.time} did not start, but no dry clean was started: the robot has not confirmed another start yet.`);
-    }
-    return false;
-  }
-  // The robot's own schedule changed after the automation was set: its times here may be out of date
-  // (a moved wet clean would run as well). Wait until the owner confirms them with set_auto_dry; the slot
-  // is decided only at the end of the window, so a confirmation made meanwhile still counts for it.
-  if ((saved.robot_schedule_changed_ms ?? 0) > cfg.timesConfirmedMs) {
-    if (lastChance && (await decide(db, slot, existing, "skipped", "the robot's schedule changed", now))) {
-      await addEvent(
-        db,
-        now,
-        "auto_dry_skipped",
-        `The scheduled clean at ${slot.time} did not start, but no dry clean was started: the schedule in the robot itself changed (or another robot was connected) after the automation was set up. Check the time of the wet clean and confirm it (set_auto_dry).`,
-      );
-    }
-    return false;
-  }
-  if (odd || (!covered && (water.length === 0 || !comparable))) {
-    // No continuous history since the scheduled time (cloud trouble, fresh setup): do not guess.
-    // Later ticks may still see the job; give up at the end of the window.
-    if (lastChance && odd && (await decide(db, slot, existing, "skipped", "a state unknown to the program", now))) {
-      await addEvent(db, now, "auto_dry_skipped", `It is not clear whether the scheduled clean at ${slot.time} started: the robot was in a state that the program cannot judge. No dry clean was started.`);
-    } else if (lastChance && (await decide(db, slot, existing, "skipped", "no data", now))) {
-      await addEvent(db, now, "auto_dry_skipped", `It is not clear whether the scheduled clean at ${slot.time} started: there is no data about the robot for that time. No dry clean was started.`);
-    }
-    return false;
-  }
-
-  // Paused while out of water, or in error 15: the refused scheduled job, waiting on the dock for a refill.
-  // On the dock if it was there right before the slot, or if the last observation before the slot or the
-  // live error is "no water" alone; in every case only when the last status before the slot that tells the
-  // place was not away from the dock, with no new job mark after it. (A job paused or stuck on the floor
-  // before the slot is the owner's: leave it. Error 15 with only 210024 can be a job whose tank ran dry
-  // on the floor.) Nothing was seen moving since: `prior` is the last observation before the slot, the
-  // rest are in jobEvidence.
-  const prior = [...observations].reverse().find((o) => o.at_ms < slot.atMs) ?? null;
-  // Error 15 can count as the dock only when the error was "no water" alone (stuck on the floor has its own code).
-  const priorOnDock =
-    !!prior && (isIn(prior.status, AT_DOCK) || (prior.status === 15 && prior.faults.length > 0 && prior.faults.every((f) => cfg.waterCodes.includes(f))));
-  const waterOnlyNow = water.length > 0 && water.length === s.faults.length;
-  // (When `prior` itself is at the dock, placeBefore finds it and says "dock".)
-  let placeP: Promise<"dock" | "away" | null> | null = null;
-  const place = () => (placeP ??= placeBefore(db, slot.atMs));
-  const onDock = async () => (priorOnDock || waterOnlyNow) && (await place()) !== "away";
-  // A pause is a job's state: unless the observation right before the slot already showed the dock, the
-  // kept history must show the dock (no history at all, as after a first deploy or a prune, is not enough).
-  const pausedNoJob =
-    s.status === 5 && water.length > 0 && (priorOnDock ? (await place()) !== "away" : waterOnlyNow && (await place()) === "dock");
-  const errorOnDock = s.status === 15 && (await onDock());
-  // Idle with a fault that is not "no water", now or since the slot (or a fault list that did not read): it may
-  // have left the dock and got stuck between two ticks, which jobEvidence does not tell from a refused job.
-  const otherFault = s.faults.length > water.length || observations.some((o) => o.at_ms >= fromMs && o.faults.some((f) => !cfg.waterCodes.includes(f)));
-  const idleOnDock = s.status === IDLE && !otherFault && (await place()) === "dock";
-  const docked = isIn(s.status, [2, 9]) || idleOnDock || errorOnDock || pausedNoJob;
-  // Quiet hours already on at the slot time do not hold the fallback back; only a reference from just before the slot can tell.
-  const quietNow = s.dndActive === true && observations.findLast((o) => o.at_ms <= slot.atMs)?.dnd !== true;
-  if (!docked || quietNow) {
-    // The station is washing or drying, the robot is moving, updating or offline, or quiet hours began: decide later.
-    const why = (quietNow ? "quiet hours began" : s.status === IDLE ? "the robot is idle, but it is not clear whether it is on the dock" : statusText(s.status)) + andFaults(s);
-    if (lastChance && (await decide(db, slot, existing, "skipped", why, now))) {
-      await addEvent(db, now, "auto_dry_skipped", `The scheduled clean at ${slot.time} did not start, but no dry clean was started: ${why}.`);
-    }
-    return false;
-  }
-  if (s.battery !== null && s.battery < LOW_BATTERY && !lastChance) return false; // let it charge first
-
-  if (cfg.trigger === "water" && water.length === 0) {
-    if (s.faultsFromLatched && !lastChance) return false; // the live fault list did not read: try next tick
-    if (await decide(db, slot, existing, "not_started", s.faults.join(",") || null, now)) {
-      await addEvent(
-        db,
-        now,
-        "auto_dry_not_needed",
-        `The scheduled clean at ${slot.time} did not start (${reasonText(water, s)}). No dry clean was started: the automation is set to "only when there is no water".`,
-        { faults: s.faults, status: s.status },
-      );
-    }
-    return false;
-  }
-
+/** Starts the dry clean instead of the scheduled one and records what became of it. Returns false when another run was first. */
+async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts, signs: SlotSigns, existing: SlotRow | null, deps: TickDeps): Promise<boolean> {
+  const { slot, cfg, robot: s } = facts;
   // Claim the slot before acting, so overlapping runs never start twice.
-  if (!(await decide(db, slot, existing, "starting", existing?.detail ?? null, now))) return false;
+  if (!(await decide(db, slot, existing, "starting", existing?.detail ?? null, facts.now))) return false;
   const req: StartRequest = { mode: 1, ...(cfg.suction ? { suction: cfg.suction } : {}) };
   /** Nothing reached the robot: try again on a later tick, a few times. */
   const retryLater = async (why: string, steps?: string[]) => {
     const errors = (existing?.outcome === "retry" ? errorCount(existing) : 0) + 1;
-    const more = errors < SLOT_MAX_ERRORS && !lastChance;
+    const more = errors < SLOT_MAX_ERRORS && !signs.lastCheck;
     const reason = why.replace(/\.$/, "");
     // Not "starting" any more: the automation was turned off meanwhile (endRetries), so there is no other try to promise.
     const later = more && (await reclaimSlot(db, slot.key, "starting", "retry", deps.now(), String(errors)));
@@ -800,14 +615,14 @@ async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg
   };
   let res: StartResult;
   try {
-    res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: pausedNoJob });
+    res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: signs.docked === "paused" });
   } catch (e) {
     await retryLater((e as Error).message); // startClean throws only before any start command
     return true;
   }
   if (res.outcome === "cancelled") {
     await updateSlot(db, slot.key, "dry_cancelled", res.detail, deps.now());
-    await addEvent(db, deps.now(), "auto_dry", `The scheduled clean at ${slot.time} did not start (${reasonText(water, s)}). The program was starting a dry clean instead. ${res.detail}`, { steps: res.steps });
+    await addEvent(db, deps.now(), "auto_dry", `The scheduled clean at ${slot.time} did not start (${missedText(facts)}). The program was starting a dry clean instead. ${res.detail}`, { steps: res.steps });
     return true;
   }
   if (!res.sent && (res.outcome === "failed" || res.outcome === "busy")) {
@@ -824,7 +639,7 @@ async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg
       : res.outcome === "accepted"
         ? "The start of a dry clean of the whole home was sent; the robot has not moved yet, the program will check in a few minutes."
         : `The dry clean could not be started: ${res.detail}`;
-  await addEvent(db, after, res.outcome === "failed" || res.outcome === "busy" ? "auto_dry_failed" : "auto_dry", `The scheduled clean at ${slot.time} did not start (${reasonText(water, s)}). ${what}`, {
+  await addEvent(db, after, res.outcome === "failed" || res.outcome === "busy" ? "auto_dry_failed" : "auto_dry", `The scheduled clean at ${slot.time} did not start (${missedText(facts)}). ${what}`, {
     faults: s.faults,
     status_before: s.status,
     steps: res.steps,
@@ -864,7 +679,8 @@ export async function runTick(db: D1Database, deps: TickDeps): Promise<TickRepor
     await noteError(db, now, `The robot's state could not be read: ${(e as Error).message}`);
     return { ok: false, status: null, acted: false, error: (e as Error).message };
   }
-  // One read for all of these: the free plan allows 50 statements in one run.
+  // One read for all of these: each question takes time, and Cloudflare's free plan allows 1,000 in one run
+  // (https://developers.cloudflare.com/d1/platform/limits/). The longest check in the tests asks fewer than 100.
   const saved = await getSettings<TickSettings>(db, "cloud_error", "last_faults", "robot_schedule_read_ms", "robot_schedule_raw", "pending_restore");
   await clearError(db, now, saved.cloud_error);
   await addObservation(db, {
