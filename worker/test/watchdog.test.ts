@@ -363,9 +363,10 @@ describe("watchdog", () => {
     await history();
     for (const a of ["2.1", "2.4"]) robot.refuseActions.add(a);
     const past = async () => (await callTool("vacuum_history", {}, mcpDeps(robot, clock))).data.scheduled_cleans[0];
-    for (const outcome of ["retry", "retry", "dry_error"]) {
+    for (const [outcome, status, now] of [["retry", 9, "charged, on the dock"], ["retry", 2, "charging"], ["dry_error", 9, "charged, on the dock"]] as const) {
+      robot.status = status;
       await tick();
-      expect(await past()).toMatchObject({ outcome, detail: "The robot did not accept the command (now: charged, on the dock)" });
+      expect(await past()).toMatchObject({ outcome, detail: `The robot did not accept the command (now: ${now})` });
       clock.advance(5 * MIN);
     }
     robot.log = [];
@@ -400,6 +401,31 @@ describe("watchdog", () => {
       expect((await kinds()).filter((k) => k === "auto_dry_failed")).toHaveLength(tries - 1);
     });
   }
+
+  it("gives up after three runs that were each cut off right after they had taken the slot", async () => {
+    await schedule();
+    await history();
+    const row = () => env.DB.prepare("SELECT outcome, tries, decided_ms FROM slots").first<{ outcome: string; tries: number; decided_ms: number }>();
+    for (const tries of [0, 1, 2]) {
+      let dead = false;
+      const db = hookedDb(async (ask) => {
+        if (dead) throw new Error("cut off");
+        const answer = await ask();
+        const now = await row();
+        dead = now?.outcome === "starting" && now.decided_ms === clock.t;
+        return answer;
+      });
+      await expect(runTick(db, tickDeps(robot, clock))).rejects.toThrow("cut off");
+      expect(await row()).toMatchObject({ outcome: "starting", tries });
+      clock.advance(MIN);
+      await tick(); // that run may still be working
+      expect(await row()).toMatchObject({ outcome: "starting", tries });
+      clock.advance(4 * MIN);
+    }
+    await tick();
+    expect(await slot()).toEqual({ outcome: "dry_error", detail: "the attempts to start were cut off" });
+    expect(robot.log).toEqual([]);
+  });
 
   it("starts nothing for a slot that another run takes just before this one would", async () => {
     await schedule();
