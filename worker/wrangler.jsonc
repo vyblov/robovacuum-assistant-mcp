@@ -1,6 +1,6 @@
 // Cloudflare Worker for RoboVacuum Assistant: a Xiaomi robot vacuum (X20 Max family) for Claude and ChatGPT, plus a
 // cron that starts a dry clean when the scheduled wet clean did not start.
-// The setup in README.md fills in the values marked SET. Run wrangler only from this folder.
+// The setup in docs/cloudflare.md fills in the values marked SET. Run wrangler only from this folder.
 // The file has the format in which wrangler itself writes it, so that the ids are the only lines it changes.
 {
 	"$schema": "node_modules/wrangler/config-schema.json",

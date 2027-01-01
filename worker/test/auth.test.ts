@@ -1,7 +1,7 @@
 import { getOAuthApi } from "@cloudflare/workers-oauth-provider";
 import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import readme from "../../README.md?raw";
+import security from "../../SECURITY.md?raw";
 import { googleUserId, isAllowedRedirectUri } from "../src/auth.ts";
 import worker from "../src/index.ts";
 import { mcpApiHandler } from "../src/mcp.ts";
@@ -755,7 +755,7 @@ describe("Google sign-in", () => {
     expect(await expired.json()).toMatchObject({ error: "invalid_grant" });
   });
 
-  it("writes two KV records per token refresh, and the README counts them so", async () => {
+  it("writes two KV records per token refresh, and SECURITY.md counts them so", async () => {
     const b = new Browser("198.18.5.5");
     const client = await chatgptClient(b);
     const google = await startGoogle(b, client);
@@ -770,9 +770,9 @@ describe("Google sign-in", () => {
     const written = put.mock.calls.map(([key]) => key.split(":")[0]);
     expect(written).toEqual(["grant", "token"]);
 
-    // The Free plan's 1,000 KV writes a day are planned with the README's figure for a connection
+    // The Free plan's 1,000 KV writes a day are planned with SECURITY.md's figure for a connection
     // that refreshes every hour.
-    const perDay = /(\d+) KV writes a day per connection/.exec(readme)?.[1];
+    const perDay = /(\d+) KV writes a day per connection/.exec(security)?.[1];
     expect(Number(perDay)).toBe(24 * written.length);
   });
 

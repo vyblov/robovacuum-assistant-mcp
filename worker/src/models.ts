@@ -1,8 +1,8 @@
 // Which robots the Worker works with, and what each of them can do.
 //
 // The Xiaomi X20 Max (d109gl) is the robot this was written for. 37 more models have the same core ids in
-// their public specifications (models.generated.ts, built by scripts/build-models.ts). They are expected to
-// work, but nobody has tried them. Any other model is refused: nothing is sent to it.
+// their public specifications (models.generated.ts, built by scripts/build-models.ts). On paper they take
+// the same commands, but nobody has tried them. Any other model is refused: nothing is sent to it.
 //
 // forModel() puts the model's profile between the Worker and the cloud, so the rest of the code can use the
 // numbers of the X20 Max:

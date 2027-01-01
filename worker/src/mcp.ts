@@ -17,7 +17,7 @@ import {
 } from "./actions.ts";
 import { isAllowed } from "./auth.ts";
 import { modelLabel, profileOf, untestedNote, unsupportedText } from "./models.ts";
-import { APP_ID } from "./name.ts";
+import { APP_ID, APP_VERSION } from "./name.ts";
 import { listRooms, setAlias } from "./rooms.ts";
 import { type AutoDryConfig, DAY_NAMES, getConfig, nextCheck, unconfirmedChangeMs } from "./schedule.ts";
 import { type MiotClient, sessionHealth } from "./session.ts";
@@ -99,7 +99,7 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
   };
   const zone = homeZone(deps.tz);
   const server = new McpServer(
-    { name: APP_ID, version: "0.1.0" },
+    { name: APP_ID, version: APP_VERSION },
     {
       instructions:
         modelInstructions(deps.client) +
@@ -156,7 +156,7 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
             : profile
               ? {
                   name: modelLabel(profile),
-                  support: profile.verified ? "tried on a real robot" : "should work, but has not been tried",
+                  support: profile.verified ? "tried on a real robot" : "experimental: nobody has tried it on a real robot yet",
                   note: untestedNote(profile) ?? undefined,
                   not_in_this_model: missingFunctions(profile).length ? missingFunctions(profile) : undefined,
                 }

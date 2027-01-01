@@ -250,7 +250,7 @@ describe("saying that a model is untested", () => {
     expect(text).toContain("Nobody has tried this model");
     expect(text).toContain("empty dust");
     const { data } = await tool("vacuum_status");
-    expect(data.model.support).toContain("has not been tried");
+    expect(data.model.support).toBe("experimental: nobody has tried it on a real robot yet");
     expect(data.model.not_in_this_model).toContain("wash mop");
     expect((await tool("start_cleaning")).data.model_note).toContain("Nobody has tried the model");
 

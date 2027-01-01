@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { isAllowedProps } from "../src/auth.ts";
 import { AUTH_DAILY_CAP } from "../src/limits.ts";
 import { handleMcp, mcpApiHandler } from "../src/mcp.ts";
+import { APP_ID, APP_VERSION } from "../src/name.ts";
 import { getConfig } from "../src/schedule.ts";
 import { addEvent, getSetting, putSetting } from "../src/store.ts";
 import { runTick } from "../src/watchdog.ts";
@@ -487,12 +488,19 @@ describe("MCP tools", () => {
     expect(data.detail).toContain("did not go through");
   });
 
-  const toolCall = (name: string, args: Record<string, unknown>) =>
+  const request = (method: string, params: Record<string, unknown>) =>
     new Request(`${BASE}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
+  const toolCall = (name: string, args: Record<string, unknown>) => request("tools/call", { name, arguments: args });
+
+  it("tells an app that connects its name and its version", async () => {
+    const hello = request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    const answer = await (await handleMcp(hello, env, mcpDeps(robot, clock))).text();
+    expect(JSON.parse(/"serverInfo":(\{[^}]*\})/.exec(answer)![1]!)).toEqual({ name: APP_ID, version: APP_VERSION });
+  });
 
   it("start_cleaning is finished for an app that disconnected: its work is handed over to be kept", async () => {
     robot.wakeAfterPolls = 100;

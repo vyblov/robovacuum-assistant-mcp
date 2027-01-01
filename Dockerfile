@@ -1,4 +1,5 @@
-# RoboVacuum Assistant without Cloudflare. For Docker or Podman; the commands are in the README, "Without Cloudflare".
+# RoboVacuum Assistant without Cloudflare. For Docker or Podman; the commands are in docs/home.md.
+# No digest (the fingerprint of one image) at "node:24-bookworm-slim", on purpose: a build with --pull gets the newest Node.js 24.
 FROM docker.io/library/node:24-bookworm-slim AS build
 WORKDIR /app/worker
 COPY worker/package.json worker/package-lock.json worker/.npmrc ./
