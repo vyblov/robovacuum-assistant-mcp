@@ -32,6 +32,8 @@ export class UdpRobot {
   /** Requests that came while another one was in work: the real robot stays silent then. */
   collisions = 0;
   token = TOKEN;
+  /** Off: the checksum of every answer is wrong, as from somebody who does not have the key. */
+  signs = true;
   private busy = false;
   private readonly ids = new Set<number>();
   private socket: Socket | null = null;
@@ -97,6 +99,7 @@ export class UdpRobot {
     if (packed.length + 32 > this.maxAnswer) return;
     const head = this.head(32 + packed.length);
     md5(Buffer.concat([head.subarray(0, 16), token, packed])).copy(head, 16);
+    if (!this.signs) head[16]! ^= 1;
     reply(Buffer.concat([head, packed]));
   }
 
