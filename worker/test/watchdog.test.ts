@@ -358,6 +358,22 @@ describe("watchdog", () => {
     expect(robot.status).toBe(4);
   });
 
+  it("tries it three times, and the history gives the reason in words each time", async () => {
+    await schedule();
+    await history();
+    for (const a of ["2.1", "2.4"]) robot.refuseActions.add(a);
+    const past = async () => (await callTool("vacuum_history", {}, mcpDeps(robot, clock))).data.scheduled_cleans[0];
+    for (const outcome of ["retry", "retry", "dry_error"]) {
+      await tick();
+      expect(await past()).toMatchObject({ outcome, detail: "The robot did not accept the command (now: charged, on the dock)" });
+      clock.advance(5 * MIN);
+    }
+    robot.log = [];
+    await ticksUntil(robot, clock, AT_10 + 60 * MIN);
+    expect(robot.log.filter((l) => l.startsWith("action"))).toEqual([]);
+    expect((await kinds()).filter((k) => k === "auto_dry_failed")).toHaveLength(3);
+  });
+
   it("takes over a slot left at 'starting' by a run that was cut off", async () => {
     await schedule();
     robot.faults = [210030];
@@ -370,6 +386,20 @@ describe("watchdog", () => {
     expect((await tick()).acted).toBe(true);
     expect((await slot())!.outcome).toBe("dry_started");
   });
+
+  for (const [tries, outcome, detail] of [[1, "retry", "the last attempt to start was cut off"], [2, "dry_error", "the attempts to start were cut off"]] as const) {
+    it(`counts a run that was cut off as a failed try: after ${tries} others the slot is at '${outcome}'`, async () => {
+      await schedule();
+      await history();
+      await env.DB.prepare("INSERT INTO slots (key, at_ms, outcome, detail, decided_ms, tries) VALUES ('2026-12-12T10:00', ?, 'starting', 'the reason before', ?, ?)").bind(AT_10, clock.t, tries).run();
+      robot.battery = 10; // no other try yet
+      clock.advance(5 * MIN);
+      await tick();
+      expect(await slot()).toEqual({ outcome, detail });
+      expect(robot.log).toEqual([]);
+      expect((await kinds()).filter((k) => k === "auto_dry_failed")).toHaveLength(tries - 1);
+    });
+  }
 
   it("starts nothing for a slot that another run takes just before this one would", async () => {
     await schedule();
@@ -1410,7 +1440,7 @@ describe("questions to the database", () => {
     const seen = env.DB.prepare("INSERT INTO observations (at_ms, status, faults, mode, battery, area, clean_s, dnd) VALUES (?, 9, '[]', 3, 100, NULL, NULL, 0)");
     await env.DB.batch(Array.from({ length: 3 * 288 }, (_, i) => seen.bind(clock.t - (i + 1) * 5 * MIN)));
     // All six wait for another try; a stop after the fifth time closes five of them.
-    const waits = env.DB.prepare("INSERT INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES (?, ?, 'retry', '1', 0)");
+    const waits = env.DB.prepare("INSERT INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES (?, ?, 'retry', 'the cloud did not answer', 0)");
     await env.DB.batch(times.map((time, i) => waits.bind(`2026-12-12T${time}`, AT_10 + i * 20 * MIN)));
     await putSetting(env.DB, "last_stop_ms", AT_10 + 90 * MIN, 0);
     let asked = 0;

@@ -76,7 +76,16 @@ type ObservationRow = Omit<Observation, "faults" | "dnd"> & { faults: string | n
  * now. `started`, `skipped`, `not_started`: closed without one (closingOf in slot.ts). The rest: how the dry clean went.
  */
 export type SlotOutcome = "retry" | "starting" | "started" | "skipped" | "not_started" | "dry_started" | "dry_accepted" | "dry_cancelled" | "dry_failed" | "dry_error";
-export type SlotRow = { key: string; at_ms: number; outcome: SlotOutcome; detail: string | null; decided_ms: number };
+export type SlotRow = {
+  key: string;
+  at_ms: number;
+  outcome: SlotOutcome;
+  /** The reason in words, for the history. */
+  detail: string | null;
+  decided_ms: number;
+  /** Failed tries of the dry clean, as long as another one may follow. */
+  tries: number;
+};
 
 const EVENTS_KEEP_MS = 90 * 86_400_000;
 const OBSERVATIONS_KEEP_MS = 3 * 86_400_000;
@@ -204,7 +213,7 @@ export async function getSlot(db: D1Database, key: string): Promise<SlotRow | nu
 }
 
 /** Records the decision for a slot; returns false if another run decided it first. */
-export async function decideSlot(db: D1Database, slot: Omit<SlotRow, "decided_ms">, now: number): Promise<boolean> {
+export async function decideSlot(db: D1Database, slot: Omit<SlotRow, "decided_ms" | "tries">, now: number): Promise<boolean> {
   const res = await db
     .prepare("INSERT OR IGNORE INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES (?, ?, ?, ?, ?)")
     .bind(slot.key, slot.at_ms, slot.outcome, slot.detail, now)
@@ -216,11 +225,11 @@ export async function updateSlot(db: D1Database, key: string, outcome: SlotOutco
   await db.prepare("UPDATE slots SET outcome = ?, detail = ?, decided_ms = ? WHERE key = ?").bind(outcome, detail, now, key).run();
 }
 
-/** Re-claims a slot left as `from` (e.g. "retry"), with a new detail if given; returns false if another run took it first. */
-export async function reclaimSlot(db: D1Database, key: string, from: SlotOutcome, to: SlotOutcome, now: number, detail: string | null = null): Promise<boolean> {
+/** The same for a slot that stands at `from`; returns false if it does not any more: another run took it, or the owner called the tries off. */
+export async function moveSlot(db: D1Database, { key, tries }: Pick<SlotRow, "key" | "tries">, from: SlotOutcome, to: SlotOutcome, detail: string | null, now: number): Promise<boolean> {
   const res = await db
-    .prepare("UPDATE slots SET outcome = ?, detail = COALESCE(?, detail), decided_ms = ? WHERE key = ? AND outcome = ?")
-    .bind(to, detail, now, key, from)
+    .prepare("UPDATE slots SET outcome = ?, detail = ?, tries = ?, decided_ms = ? WHERE key = ? AND outcome = ?")
+    .bind(to, detail, tries, now, key, from)
     .run();
   return (res.meta.changes ?? 0) > 0;
 }
