@@ -44,7 +44,7 @@ The robot is simulated, and nothing is sent to Xiaomi. Cloudflare's tool `wrangl
 
 - Starts a dry clean (vacuum only) or a wet clean (vacuum and mop) of the whole home or of named rooms, and checks that the robot really moved: a command is "accepted" before the robot does anything. Only one start runs at a time, and Stop cancels it.
 - For one clean, it can change the suction, the water level and the number of passes, or ask the robot to leave the carpets alone. The previous settings go back afterwards; if the robot refuses, the history says so.
-- Stops, pauses, resumes, docks and locates the robot. The dock can empty the dust bin, and wash or dry the mop.
+- Stops, pauses, resumes, docks and locates the robot. After stop, pause and dock it looks whether the robot obeyed, and says so if it did not. The dock can empty the dust bin, and wash or dry the mop.
 - Shows what is left of the mop, brushes, filter and dust bag (and of the detergent, if the model counts it; the X20 Max has no place for detergent), and resets a counter after a replacement.
 - **Dry clean instead of a missed wet clean.** Every 5 minutes the program looks at the robot. If a scheduled wet clean did not start (usually because the water tank is empty), it starts a dry clean of the whole home instead, once per scheduled clean, and later puts the cleaning mode back. For this it has to know your time zone and the times of your wet cleans. The switch in the panel turns it on and off at once. When you turn it on, it waits for the next scheduled clean: one whose time has already passed gets no dry clean.
 

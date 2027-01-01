@@ -9,6 +9,8 @@ What changed for somebody who runs the program. If an update needs a step by han
 - **By hand, with Docker or Podman:** build with `docker build --pull -t robovacuum-assistant .` from now on. Without `--pull` a computer that has the image of Node.js keeps that old one, even after an update. Docker Compose does it by itself: `docker compose up -d --build`.
 - The instructions moved from the README to the folder [docs](docs). The README is now an introduction.
 - The 37 models that nobody has tried are called experimental, also in the answer of `vacuum_status`. What the program does with them is the same.
+- After "Stop", "Pause" and "To the dock" the program looks whether the robot obeys, and says so if it does not. The command goes out as early as before; the answer now comes after 5 to 15 seconds (up to about 35 when Xiaomi's cloud is slow).
+- A "Stop" that overtook a start or "Resume" in Xiaomi's cloud, or that the robot seems to have missed, is sent once more by the program itself. The history names it.
 
 ## 0.1.0
 
