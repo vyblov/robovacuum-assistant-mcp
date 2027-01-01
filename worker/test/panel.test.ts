@@ -2,6 +2,7 @@ import { env, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Deps, startCleaning } from "../src/actions.ts";
 import { isAllowed } from "../src/auth.ts";
+import { APP_VERSION } from "../src/name.ts";
 import { handlePanel } from "../src/panel.ts";
 import { passwordSession, readSession } from "../src/panel-session.ts";
 import { MIN_PASSWORD_LENGTH, passwordMatches, passwordTag, same } from "../src/password.ts";
@@ -196,6 +197,7 @@ describe("panel", () => {
       const s = await get("/api/state");
       expect(s).toMatchObject({
         ok: true,
+        version: APP_VERSION,
         place: "cloud",
         problem: null,
         model: { code: "xiaomi.vacuum.d109gl", verified: true, modes: ["dry", "mop_only", "wet", "dry_then_wet"], passes: [1, 2, 3], carpets: true },

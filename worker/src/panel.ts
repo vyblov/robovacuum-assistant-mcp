@@ -14,6 +14,7 @@ import { readBodyLimited } from "./auth.ts";
 import { burstRefused } from "./limits.ts";
 import { fetchMapView } from "./map.ts";
 import { hasAction, isUnfamiliar, type Profile, profileOf, SLEEPING } from "./models.ts";
+import { APP_VERSION } from "./name.ts";
 import { endSession, isSafeAddress, newSession, passwordSession, readSession, startSignIn, waysOn } from "./panel-session.ts";
 import { passwordMatches, passwordOn } from "./password.ts";
 import { lastRooms, listRooms } from "./rooms.ts";
@@ -246,6 +247,7 @@ async function state(env: Env, deps: Deps) {
   const zone = homeZone(deps.tz);
   return {
     ok: true,
+    version: APP_VERSION,
     now,
     /** Always a zone the browser takes. With a tzProblem it is UTC, and nothing starts by itself. */
     tz: zone.tz,

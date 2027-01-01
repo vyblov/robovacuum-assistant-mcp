@@ -150,6 +150,7 @@ export function buildServer(env: Env, deps: Deps, keep: (work: Promise<unknown>)
         const events = await recentEvents(env.DB, 8);
         const config = await getConfig(env.DB);
         return {
+          program_version: APP_VERSION,
           now: formatLocal(now, zone.tz),
           time_zone: zone.tz,
           model: !deps.client

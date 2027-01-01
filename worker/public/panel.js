@@ -414,6 +414,7 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
     $("app").toggleAttribute("data-wait", !S);
     drawSaved();
     if (!S) return drawWait();
+    text("version", ` · ${S.version}`);
     $("again").hidden = true;
     const r = S.robot;
     const problem = S.problem;
@@ -868,6 +869,8 @@ if (location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includ
     roomsFailed = partsFailed = typed = busy = starting = halted = savingForm = unsure = mixed = stale = slow = false;
     if ($("ask").open) $("ask").close();
     $("toast").hidden = true;
+    // Only for those who are signed in: a stranger need not know which version runs here.
+    text("version", "");
     $("login").hidden = false;
     drawForms();
     if (answer.ways) ways = answer.ways;
