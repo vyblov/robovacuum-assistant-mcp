@@ -6,9 +6,10 @@
 //   /callback                GitHub's return; /callback/google is Google's (for the panel too: panel-session.ts)
 //   /token, /register and /.well-known/* are served by OAuthProvider
 //   cron every 5 minutes     watches the scheduled wet clean and starts a dry clean if it did not start
+import { env as workerEnv } from "cloudflare:workers";
 import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
 import { handleAuthorize, handleCallback, handleGoogleCallback, isAllowed, registrationAllowed } from "./auth.ts";
-import { AUTH_DAILY_CAP, burstRefused } from "./limits.ts";
+import { burstRefused, DAILY_CAP_TEXT, dailyCapReached, tooMany, untilTomorrowS } from "./limits.ts";
 import { mcpApiHandler } from "./mcp.ts";
 import { APP_NAME } from "./name.ts";
 import { handlePanel, isPanelPath } from "./panel.ts";
@@ -62,11 +63,20 @@ function oauth(origin: string): OAuthProvider<Cloudflare.Env> {
         if (!(await isAllowed(props, env))) throw new OAuthError("invalid_grant", { description: "This sign-in is no longer allowed. Connect again." });
       },
       resourceMetadata: { resource: `${origin}/mcp`, resource_name: APP_NAME },
-      // Runs after the library's own 1 MiB body limit and before the client is written to KV.
-      clientRegistrationCallback: ({ clientMetadata }) =>
-        registrationAllowed(clientMetadata)
-          ? undefined
-          : { code: "invalid_redirect_uri", description: "Only Claude or ChatGPT can register.", status: 400 },
+      // Runs after the library's own checks (1 MiB at most) and just before the client is written to KV. The library
+      // passes no env here. When the count fails, it answers 500 and writes nothing.
+      clientRegistrationCallback: async ({ clientMetadata }) => {
+        if (!registrationAllowed(clientMetadata)) return { code: "invalid_redirect_uri", description: "Only Claude or ChatGPT can register.", status: 400 };
+        if (await dailyCapReached(workerEnv.DB)) return { code: "temporarily_unavailable", description: DAILY_CAP_TEXT, status: 429 };
+      },
+      // The library's own log line, and with a 5xx also the cause, which the library leaves out: a database that could
+      // not count. The only 429 is the one above, and its Retry-After can be set only here.
+      onError: ({ status, code, description, headers, internal }) => {
+        const line = `OAuth error response: ${status} ${code} - ${description}`;
+        if (status >= 500) console.error(line, internal.detail);
+        else console.warn(line);
+        if (status === 429) return Response.json({ error: code, error_description: description }, { status, headers: { ...headers, "Retry-After": String(untilTomorrowS()) } });
+      },
     });
     providerOrigin = origin;
   }
@@ -88,36 +98,6 @@ export function tick(env: Cloudflare.Env): Promise<TickReport> {
   });
 }
 
-/**
- * POST /register and /authorize write to KV before anyone signs in, and the Free plan allows 1,000
- * KV writes a day for the whole account. Two guards keep enough writes for the hourly token refresh
- * of each connected app (Claude, ChatGPT): a burst limit per IP address (no binding in some tests:
- * no burst limit) and a daily cap for everyone together. A stranger can still use up the cap and
- * block new sign-ins until 00:00 UTC, but a connector that is already signed in keeps working.
- * /callback and /callback/google are not counted: they write only after a counted /authorize.
- */
-async function authRequestRefused(request: Request, env: Cloudflare.Env, pathname: string): Promise<"burst" | "daily" | null> {
-  if (await burstRefused(request, env, pathname)) return "burst";
-  // One statement: counts the request, or changes nothing once the cap is reached.
-  const day = new Date().toISOString().slice(0, 10);
-  const row = await env.DB.prepare(
-    "INSERT INTO auth_budget (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1 WHERE n < ? RETURNING n",
-  )
-    .bind(day, AUTH_DAILY_CAP)
-    .first();
-  return row === null ? "daily" : null;
-}
-
-function tooManyAuthRequests(kind: "burst" | "daily"): Response {
-  const text =
-    kind === "burst"
-      ? "Too many requests. Try again in a minute.\n"
-      : "Too many sign-in attempts today. New sign-ins reopen at 00:00 UTC. A connector that is already connected keeps working.\n";
-  const now = Date.now();
-  const retryAfter = kind === "burst" ? 60 : Math.max(60, Math.ceil((86_400_000 - (now % 86_400_000)) / 1000));
-  return new Response(text, { status: 429, headers: { "Retry-After": String(retryAfter), "Content-Type": "text/plain; charset=utf-8" } });
-}
-
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -127,9 +107,10 @@ export default {
       ctx.waitUntil(work.catch(() => {}));
       return work;
     }
-    const writesKv = url.pathname === "/authorize" || (url.pathname === "/register" && request.method === "POST");
-    const refused = writesKv ? await authRequestRefused(request, env, url.pathname) : null;
-    if (refused) return tooManyAuthRequests(refused);
+    // The limit per address. The one for everyone together is asked just before something is written (dailyCapReached).
+    // /callback and /callback/google are not counted: they write only after a counted /authorize.
+    const signingIn = url.pathname === "/authorize" || (url.pathname === "/register" && request.method === "POST");
+    if (signingIn && (await burstRefused(request, env, url.pathname))) return tooMany("Too many requests. Try again in a minute.", 60);
     return oauth(url.origin).fetch(request, env, ctx);
   },
   async scheduled(_controller, env, _ctx) {

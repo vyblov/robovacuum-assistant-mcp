@@ -18,6 +18,7 @@
 //
 // The consent and upstream helpers of workers-oauth-provider bind each step to this browser
 // with __Host- cookies, so a sign-in link cannot be replayed in someone else's browser.
+import { DAILY_CAP_TEXT, dailyCapReached, tooMany, untilTomorrowS } from "./limits.ts";
 import { APP_ID, APP_NAME } from "./name.ts";
 import { passwordMatches, passwordOn, passwordTag } from "./password.ts";
 import { utf8 } from "./xiaomi.ts";
@@ -223,6 +224,21 @@ function errorPage(status: number, message: string): Response {
   return page(APP_NAME, `<p class="warn">${escapeHtml(message)}</p>`, status);
 }
 
+/**
+ * Asked just before a step that writes to KV for somebody who has not signed in yet. Null: go on. Otherwise the answer
+ * to give instead: today's limit is reached, or the database could not count, and nothing is written uncounted.
+ * On the way to GitHub or Google the open sign-in page is used up by then, so the person has to start again. Asking
+ * earlier would count presses that are refused anyway.
+ */
+async function refusedToday(env: Cloudflare.Env): Promise<Response | null> {
+  try {
+    return (await dailyCapReached(env.DB)) ? tooMany(DAILY_CAP_TEXT, untilTomorrowS()) : null;
+  } catch (e) {
+    console.error("The sign-in was not counted, so it was refused:", e);
+    return errorPage(503, `The database did not answer. ${START_AGAIN}`);
+  }
+}
+
 /** GET shows the consent page; POST handles its buttons. */
 export async function handleAuthorize(request: Request, env: Cloudflare.Env): Promise<Response> {
   return request.method === "POST" ? submitConsent(request, env) : showConsent(request, env);
@@ -246,6 +262,8 @@ async function showConsent(request: Request, env: Cloudflare.Env): Promise<Respo
   if (!passwordOn(env) && !githubConfig(env) && !googleConfig(env)) {
     return errorPage(503, "Sign-in is not set up yet. Run npm run password on the computer the program was installed from.");
   }
+  const refused = await refusedToday(env);
+  if (refused) return refused;
   const tx = await env.OAUTH_PROVIDER.beginConsent(authRequest);
   return consentPage(env, { handle: tx.handle, client: consent.clientName, host: consent.redirectHost }, 200, tx.headers);
 }
@@ -337,6 +355,8 @@ async function submitConsent(request: Request, env: Cloudflare.Env): Promise<Res
     const app = githubConfig(env);
     if (!app) return errorPage(403, GITHUB_OFF);
     const approved = await env.OAUTH_PROVIDER.approveConsent(request, handle);
+    const refused = await refusedToday(env);
+    if (refused) return refused;
     const upstream = await env.OAUTH_PROVIDER.beginUpstream(approved.request);
 
     const github = githubSignInUrl(request, app.clientId, upstream.state);
@@ -483,6 +503,8 @@ async function startGoogleSignIn(request: Request, env: Cloudflare.Env, handle: 
   // Checked before the consent is used up: the same page can still go on with GitHub.
   if (!google) return errorPage(403, GOOGLE_OFF);
   const approved = await env.OAUTH_PROVIDER.approveConsent(request, handle);
+  const refused = await refusedToday(env);
+  if (refused) return refused;
   const data: GoogleUpstream = { provider: "google", verifier: randomText(), nonce: randomText() };
   const upstream = await env.OAUTH_PROVIDER.beginUpstream(approved.request, { data });
   return redirect(await googleSignInUrl(request, google.clientId, upstream.state, data), approved.headers, upstream.headers);

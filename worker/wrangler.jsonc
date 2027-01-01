@@ -39,8 +39,8 @@
 	],
 	// Also limits the tries of the panel's password.
 	// Sign-in pages and client registration write to KV before anyone signs in (the Free plan allows
-	// 1,000 KV writes a day): at most 10 such requests a minute per IP address, plus a daily cap for
-	// everyone together in D1 (src/index.ts). namespace_id is any number not used by your other Workers.
+	// 1,000 KV writes a day): at most 10 such requests a minute per IP address, plus a daily cap of
+	// these writes for everyone together in D1 (src/limits.ts). namespace_id is any number not used by your other Workers.
 	"ratelimits": [
 		{
 			"name": "AUTH_LIMITER",

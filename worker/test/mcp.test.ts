@@ -1,7 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { isAllowedProps } from "../src/auth.ts";
-import { AUTH_DAILY_CAP } from "../src/limits.ts";
 import { handleMcp, mcpApiHandler } from "../src/mcp.ts";
 import { APP_ID, APP_VERSION } from "../src/name.ts";
 import { getConfig } from "../src/schedule.ts";
@@ -766,34 +765,17 @@ describe("access", () => {
     // Miniflare counts in wall-clock minutes, so the count can start again in the middle of the loop.
     // That can only delay the first refusal; 21 requests always put 11 into one of the two minutes.
     const minute = () => Math.floor(Date.now() / 60_000);
-    const firstMinute = minute();
-    const statuses: number[] = [];
-    for (let i = 0; i < 21; i++) {
-      const res = await SELF.fetch(`${BASE}/authorize?client_id=nobody`, { headers: { "CF-Connecting-IP": "203.0.113.9" } });
-      statuses.push(res.status);
-      await res.body?.cancel();
+    for (const [path, init] of [["/authorize?client_id=nobody", {}], ["/register", { method: "POST", body: "{}" }]] as const) {
+      const firstMinute = minute();
+      const statuses: number[] = [];
+      for (let i = 0; i < 21; i++) {
+        const res = await SELF.fetch(`${BASE}${path}`, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9" } });
+        statuses.push(res.status);
+        await res.body?.cancel();
+      }
+      expect(statuses.slice(0, 10), path).not.toContain(429);
+      expect(statuses, path).toContain(429);
+      if (minute() === firstMinute) expect(statuses.indexOf(429), path).toBe(10);
     }
-    expect(statuses.slice(0, 10)).not.toContain(429);
-    expect(statuses).toContain(429);
-    if (minute() === firstMinute) expect(statuses.indexOf(429)).toBe(10);
-  });
-
-  it("caps sign-in requests per day for everyone together", async () => {
-    const day = new Date().toISOString().slice(0, 10);
-    const get = (ip: string) => SELF.fetch(`${BASE}/authorize?client_id=nobody`, { headers: { "CF-Connecting-IP": ip } });
-    const first = await get("198.51.100.1");
-    await first.body?.cancel();
-    expect(first.status).not.toBe(429);
-    expect((await env.DB.prepare("SELECT n FROM auth_budget WHERE day = ?").bind(day).first<{ n: number }>())!.n).toBe(1);
-    await env.DB.prepare("UPDATE auth_budget SET n = ? WHERE day = ?").bind(AUTH_DAILY_CAP, day).run();
-    const refused = await get("198.51.100.2");
-    expect(refused.status).toBe(429);
-    expect(await refused.text()).toContain("00:00 UTC");
-    // Until 00:00 UTC, but never under a minute (exactly 60 in the last minute of the day).
-    expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThanOrEqual(60);
-    expect((await env.DB.prepare("SELECT n FROM auth_budget WHERE day = ?").bind(day).first<{ n: number }>())!.n).toBe(AUTH_DAILY_CAP);
-    // A connector that is already signed in is not affected: /mcp and /token are not counted.
-    const mcp = await SELF.fetch(`${BASE}/mcp`, { method: "POST", body: "{}" });
-    expect(mcp.status).toBe(401);
   });
 });

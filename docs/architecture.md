@@ -16,7 +16,7 @@ MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, O
 | `mcp.ts` | the tools that Claude and ChatGPT see |
 | `panel.ts` | what the web panel calls; the page itself is in `worker/public` |
 | `actions.ts` | the commands shared by the tools and the panel |
-| `limits.ts` | the limit of requests from one address |
+| `limits.ts` | the limit of requests from one address, and the day's limit of new sign-ins for everyone together |
 | `models.ts`, `models.generated.ts` | supported models and what each of them lacks |
 | `vacuum.ts` | property and action numbers, starting a clean, dock commands, consumables |
 | `halt.ts` | after stop, pause and "to the dock": looking whether the robot obeys, and sending the command once more |
