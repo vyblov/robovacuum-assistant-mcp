@@ -1,6 +1,7 @@
 // Starts the real program (workerd, database, storage) in a temporary folder. Run: npm run test:local
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
@@ -88,6 +89,23 @@ test("a large request gets an answer and does not end the program", async () => 
   assert.equal((await call("/mcp", { method: "POST", headers: { "Transfer-Encoding": "chunked" }, body })).status, 413);
   assert.equal((await call("/mcp", { method: "POST", body: "a".repeat(10_000) })).status, 401);
   assert.equal((await call("/")).status, 200);
+});
+
+// The Worker refuses these without reading them. A runtime that then closes the connection loses an answer now and then
+// (3 of 1000 on one computer, seen as 502), too seldom for a test. That it closes them shows at once: each request
+// needs a new connection. The channel is that of undici, with which Miniflare talks to the runtime.
+test("a long request that is refused does not cost the connection to the runtime, and so not the answer", async () => {
+  const REQUESTS = 20;
+  let connections = 0;
+  const count = () => void connections++;
+  subscribe("undici:client:connected", count);
+  try {
+    for (let i = 0; i < REQUESTS; i++) assert.equal((await call("/mcp", { method: "POST", body: "a".repeat(120_000) })).status, 401);
+  } finally {
+    unsubscribe("undici:client:connected", count);
+  }
+  // Not 1: one that was not used for a second is closed, which may happen on a busy computer.
+  assert.ok(connections < REQUESTS / 2, `${connections} connections for ${REQUESTS} requests`);
 });
 
 test("a request that comes one byte at a time takes no more memory than its size", { timeout: 60_000 }, async () => {
