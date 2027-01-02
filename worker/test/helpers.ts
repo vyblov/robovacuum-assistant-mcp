@@ -35,19 +35,20 @@ export async function saveConfig(db: D1Database, config: AutoDryConfig, now: num
   await changeConfig(db, now, () => config);
 }
 
-/** The database with `around` in the way of every question to it. */
-export function hookedDb(around: <T>(ask: () => Promise<T>) => Promise<T>): D1Database {
-  type Wrapped = { st: D1PreparedStatement };
-  const wrap = (st: D1PreparedStatement): unknown => ({
+/** The database with `around` in the way of every question to it. `sql`: its text, for a batch all of them in lines. */
+export function hookedDb(around: <T>(ask: () => Promise<T>, sql: string) => Promise<T>): D1Database {
+  type Wrapped = { st: D1PreparedStatement; sql: string };
+  const wrap = (st: D1PreparedStatement, sql: string): unknown => ({
     st,
-    bind: (...args: unknown[]) => wrap(st.bind(...args)),
-    first: () => around(() => st.first()),
-    run: () => around(() => st.run()),
-    all: () => around(() => st.all()),
+    sql,
+    bind: (...args: unknown[]) => wrap(st.bind(...args), sql),
+    first: () => around(() => st.first(), sql),
+    run: () => around(() => st.run(), sql),
+    all: () => around(() => st.all(), sql),
   });
   return {
-    prepare: (sql: string) => wrap(env.DB.prepare(sql)),
-    batch: (list: Wrapped[]) => around(() => env.DB.batch(list.map((x) => x.st))),
+    prepare: (sql: string) => wrap(env.DB.prepare(sql), sql),
+    batch: (list: Wrapped[]) => around(() => env.DB.batch(list.map((x) => x.st)), list.map((x) => x.sql).join("\n")),
   } as unknown as D1Database;
 }
 

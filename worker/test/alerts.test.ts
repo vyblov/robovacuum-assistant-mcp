@@ -243,6 +243,11 @@ describe("what needs the owner", () => {
     const client = () => new CloudClient(env.DB, seed, { fetch: refuses, now: clock.now });
     expect(await check({ client: client() })).toEqual([LOGIN]);
     for (let i = 0; i < 15; i++) expect(await check({ client: client() })).toEqual([]);
+    // Nor do the later tries to renew it, which are refused as well: also not on the next day.
+    for (let i = 0; i < 25; i++) {
+      clock.t += 55 * MIN;
+      expect(await check({ client: client() })).toEqual([]);
+    }
   });
 
   it("dry: every try of the dry clean failed", async () => {
@@ -310,6 +315,23 @@ describe("what needs the owner", () => {
     clock.t = AT_10 + 2.5 * HOUR;
     expect(await checks(AT_10 + 4 * HOUR)).toEqual([DRY]);
     expect(await env.DB.prepare("SELECT outcome, detail FROM slots").first()).toEqual({ outcome: "skipped", detail: "no data" });
+  });
+
+  it("dry: the only try is made at the last check and fails: no other one is promised", async () => {
+    robot.battery = 10;
+    await checks(AT_10 + 170 * MIN);
+    for (const a of ["2.1", "2.4"]) robot.refuseActions.add(a);
+    clock.t = AT_10 + 176 * MIN;
+    expect(await check()).toEqual([DRY]);
+    expect(await env.DB.prepare("SELECT outcome FROM slots").first()).toEqual({ outcome: "dry_error" });
+    expect((await env.DB.prepare("SELECT message FROM events ORDER BY id DESC").first<{ message: string }>())!.message).not.toContain("will try again");
+  });
+
+  it("dry: not when the program decided without any try that the robot cannot go", async () => {
+    await checks(AT_10 - 10 * MIN);
+    robot.status = 5; // paused on the floor since before the scheduled time
+    expect(await checks(AT_10 + 4 * HOUR)).toEqual([]);
+    expect(await env.DB.prepare("SELECT outcome FROM slots").first()).toEqual({ outcome: "skipped" });
   });
 
   it("dry: not when the owner turned the automation off between two tries", async () => {

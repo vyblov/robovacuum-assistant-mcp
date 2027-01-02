@@ -402,6 +402,17 @@ describe("watchdog", () => {
     });
   }
 
+  it("does not count a run that was cut off after its start had gone out: that one is followed up", async () => {
+    await schedule();
+    await history();
+    await env.DB.prepare("INSERT INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES ('2026-12-12T10:00', ?, 'starting', NULL, ?)").bind(AT_10, clock.t).run();
+    await putSetting(env.DB, "pending_start", { req: { mode: 1 }, label: "dry", requestedMs: clock.t, attempts: 0, mark: null, slotMs: AT_10 }, clock.t);
+    robot.status = 14; // the dock is busy, so that start is not sent again yet
+    clock.advance(5 * MIN);
+    await tick();
+    expect(await env.DB.prepare("SELECT outcome, tries FROM slots").first()).toEqual({ outcome: "starting", tries: 0 });
+  });
+
   it("gives up after three runs that were each cut off right after they had taken the slot", async () => {
     await schedule();
     await history();

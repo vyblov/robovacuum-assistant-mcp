@@ -240,6 +240,17 @@ describe("a stop while a start is being checked", () => {
     expect(robot.log.filter((l) => !l.startsWith("call "))).toEqual(["action 2.2 []"]); // the mode is not touched either
   });
 
+  it("just after the program saw the robot move, before it answers: the answer does not say that it cleans", async () => {
+    const db = hookedDb(async (ask, sql) => {
+      // The looks are over: the start is confirmed, and no row has to wait for it any more.
+      if (robot.status === 4 && sql.startsWith("DELETE FROM settings WHERE key = ?")) await command();
+      return ask();
+    });
+    const r = await startCleaning(db, mcpDeps(robot, clock), { mode: "dry" });
+    expect(stops()).toHaveLength(1);
+    expect(r).toMatchObject({ result: "cancelled" });
+  });
+
   it("when the dock has begun to work: the result keeps that the robot reacted", async () => {
     robot.startSteps = [{ status: 7 }];
     const cancelled = async () => (robot.status === 7 ? ("stopped" as const) : null);
@@ -1409,6 +1420,19 @@ describe("one start at a time", () => {
     expect(robot.status).toBe(4); // the new start is followed up
   });
 
+  it("another start in the last seconds of a slow check waits too", async () => {
+    robot.wakeAfterPolls = NEVER;
+    let second: Awaited<ReturnType<typeof start>> | undefined;
+    const t0 = clock.t;
+    // The looks take 4 seconds each, so the check ends later than its 25 seconds.
+    const sleep = async (ms: number) => {
+      clock.t += ms + 4000;
+      if (clock.t - t0 > 26_000) second ??= await startCleaning(env.DB, mcpDeps(robot, new Clock(clock.t)), { mode: "wet" });
+    };
+    await start({ mode: "dry" }, { sleep });
+    expect(second).toMatchObject({ result: "busy" });
+  });
+
   it("a start that took too long does not end the next one when it finishes at last", async () => {
     expect(await claimStart(env.DB, { id: "slow", untilMs: 1000 }, 0)).toBe(true);
     expect(await claimStart(env.DB, { id: "next", untilMs: 9000 }, 2000)).toBe(true);
@@ -1708,6 +1732,33 @@ describe("one start at a time", () => {
 });
 
 describe("what the robot showed before it set off", () => {
+  it("a state that the program does not know, seen only between two checks: no automatic clean, for the scheduled one may have run", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10);
+    clock.t = AT_10 + 2 * MIN;
+    robot.startSteps = [{ status: 99 }];
+    await start({ mode: "wet" });
+    robot.status = 9;
+    const sent = starts().length;
+    clock.t = AT_10 + 5 * MIN;
+    await ticksUntil(robot, clock, AT_10 + 180 * MIN);
+    expect(starts()).toHaveLength(sent);
+    expect(await slot()).toBe("skipped");
+  });
+
+  it("the same, seen by a second start that is refused because of it: the first one is not sent again", async () => {
+    robot.ignoreStarts = 9;
+    await start({ mode: "wet" });
+    const sent = starts().length;
+    robot.status = 99;
+    expect(await start({ mode: "wet" })).toMatchObject({ result: "busy" });
+    robot.status = 9;
+    clock.advance(5 * MIN);
+    await tick();
+    expect(starts()).toHaveLength(sent);
+    expect(await kinds()).toContain("start_unclear");
+  });
+
   it("a state that the program does not know is no doubt any more once it has cleaned, also when it has left the floor since", async () => {
     robot.startSteps = [{ status: 1005 }, { status: 4 }, { status: 9 }]; // it vacuums, though a wet clean was asked for: the program looks on
     const r = await start({ mode: "wet" });

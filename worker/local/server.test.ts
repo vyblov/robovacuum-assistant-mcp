@@ -404,6 +404,7 @@ test("the Worker gets the login without the robot's key", () => {
 // Last: it uses up the sign-in tries of this minute.
 test("a visitor cannot choose the address that the sign-in limit counts, or the address of the request", async () => {
   const codes: number[] = [];
-  for (let i = 0; i < 12; i++) codes.push((await login("wrong-wrong-wrong-wrong", app.url, undefined, { "CF-Connecting-IP": `192.0.2.${i}`, "MF-Original-URL": "https://vacuum.example/login" })).status);
+  // The limit is 10 in each minute of the clock. 21 tries reach it also when a minute ends between them.
+  for (let i = 0; i < 21 && !codes.includes(429); i++) codes.push((await login("wrong-wrong-wrong-wrong", app.url, undefined, { "CF-Connecting-IP": `192.0.2.${i}`, "MF-Original-URL": "https://vacuum.example/login" })).status);
   assert.ok(codes.includes(429), codes.join());
 });
