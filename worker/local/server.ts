@@ -20,6 +20,7 @@
 //   PUBLIC_URL   https://... if something with a certificate (a tunnel, a reverse proxy) leads here
 //   GITHUB_*, GOOGLE_*, ALLOWED_*   the optional ways to sign in, as in docs/sign-in.md
 //   ALERT_URL, ALERT_LANGUAGE       messages to your phone, as in docs/alerts.md
+import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -98,6 +99,12 @@ export function newPassword(dataDir: string): string {
 }
 
 /**
+ * The runtime opens a port of its own on this computer, and every program here can reach it. This word, new at each
+ * start, shows that a request comes from this server, which has checked the address and named the visitor.
+ */
+const FROM_SERVER = randomBytes(32).toString("hex");
+
+/**
  * What the runtime starts: the Worker, which here gets each request only after it has been read to its end. The Worker
  * refuses many requests without reading them. With a long one the runtime then closes the connection before it has
  * taken the rest, and now and then the system throws the answer away together with the connection ("ECONNRESET").
@@ -108,6 +115,7 @@ import worker from "./index.js";
 export default {
   ...worker,
   async fetch(request, env, ctx) {
+    if (request.headers.get("X-From-Server") !== "${FROM_SERVER}") return new Response("Forbidden\\n", { status: 403 });
     return worker.fetch(request.body ? new Request(request, { body: await request.arrayBuffer() }) : request, env, ctx);
   },
 };
@@ -216,6 +224,7 @@ function headersFor(req: IncomingMessage): Headers {
     if (!NOT_PASSED.test(name) && !name.startsWith(":")) headers.append(name, req.rawHeaders[i + 1]!);
   }
   headers.set("CF-Connecting-IP", req.socket.remoteAddress ?? "unknown"); // the key of the sign-in limit
+  headers.set("X-From-Server", FROM_SERVER);
   return headers;
 }
 

@@ -125,6 +125,24 @@ const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
 const register = (address: string, host?: string) =>
   call("/register", { method: "POST", host, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [address], client_name: "Claude", token_endpoint_auth_method: "none" }) });
 
+test("the runtime answers only this server, on the port of its own that it opens too", async () => {
+  // Every other program on this computer can reach that port, and nothing there would check the address or the visitor.
+  let port = 0;
+  const note = (m: unknown) => void (port = Number((m as { connectParams: { port: string } }).connectParams.port));
+  subscribe("undici:client:connected", note);
+  for (let i = 0; i < 50 && !port; i++) {
+    await call("/nope"); // the connection of an earlier test may still be open: it closes after a second without use
+    if (!port) await new Promise((r) => setTimeout(r, 1500));
+  }
+  unsubscribe("undici:client:connected", note);
+  const ask = (path: string, headers: Record<string, string> = {}) =>
+    new Promise<number>((resolve, reject) => request({ host: "127.0.0.1", port, path, headers }, (res) => (res.resume(), resolve(res.statusCode!))).on("error", reject).end());
+  for (const p of ["/", "/mcp", "/login", "/.well-known/oauth-protected-resource/mcp"]) assert.equal(await ask(p), 403, p);
+  assert.equal(await ask("/", { "X-From-Server": "1", "MF-Original-URL": "http://localhost/" }), 403);
+  // The same header from a visitor of the real port changes nothing.
+  assert.equal((await call("/", { method: "POST", headers: { "X-From-Server": "1" } })).status, 200);
+});
+
 test("Claude can register here too: the day's count finds the database", async () => {
   assert.equal((await register("https://claude.ai/some/other/page")).status, 400);
   const r = await register(CLAUDE);
