@@ -51,11 +51,13 @@ The robot is simulated, and nothing is sent to Xiaomi. Cloudflare's tool `wrangl
 
 ## What has been tried
 
+All cleans and commands with a real robot were tried with version 0.1.0 or before it. Since then, large parts of the code that starts, stops and decides were written anew. My own copy on Cloudflare has run that newer code since 2 January 2027 (commit 594db3e). So far it has only read the state and the rooms of the real robot and made its check every 5 minutes: no start, stop or dry clean has been tried with it yet. The repairs made after that commit were tried only with the simulated robot.
+
 - **Through Xiaomi's cloud, on a real X20 Max:** a clean of one room started from the panel, the dry clean instead of a missed wet one, washing and drying the mop, reading and resetting the counters, reading the rooms and the map.
 - **Directly in the home network, on a real X20 Max:** one dry clean of one room with pause, resume, stop and the way back to the dock, without the cloud.
 - **Not yet, on Cloudflare:** the setup from zero with the password.
 - **Not yet, at home:** a clean in the way that the login chooses (directly, with the map from the cloud); Docker with a robot; a Mac, a real Linux machine or a Raspberry Pi; an address from Tailscale or a tunnel.
-- **Not yet, anywhere:** another water level or number of passes, leaving real carpets alone, and any other model.
+- **Not yet, anywhere:** another water level or number of passes, leaving real carpets alone, the look whether the robot obeys a stop, a message to a real phone, and any other model.
 
 The tests use a simulated robot. The full list, and the known limits: [docs/limits.md](docs/limits.md).
 
