@@ -1546,6 +1546,16 @@ describe("one start at a time", () => {
     expect(robot.status).toBe(4);
   });
 
+  it("the refusal says so when the program may still send the first one again: it may be another clean than the one asked for now", async () => {
+    robot.ignoreStarts = 2;
+    await start({ mode: "wet" });
+    robot.status = 5;
+    expect((await start({ mode: "dry" })).detail).toBe('The robot is already busy: paused. Stop it first or wait until it finishes. The program may still send the start before this one again (vacuum and mop, the whole home): say "stop" if you do not want that.');
+    await command("dock");
+    robot.status = 5;
+    expect((await start({ mode: "dry" })).detail).toBe("The robot is already busy: paused. Stop it first or wait until it finishes.");
+  });
+
   it("two starts at once: only the first is sent, the second says why", async () => {
     robot.wakeAfterPolls = 3;
     let second: Awaited<ReturnType<typeof start>> | undefined;

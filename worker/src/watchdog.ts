@@ -213,6 +213,12 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
   await putClaimed(db, id, "pending_start", res.outcome === "accepted" ? p : null, now);
 }
 
+/** For the answer to a start that was refused as busy: the start before it may be another clean than the one asked for now. */
+async function mayRepeat(db: D1Database): Promise<string> {
+  const p = await getSetting(db, "pending_start");
+  return !p || p.ran || p.reacted || p.unclear ? "" : ` The program may still send the start before this one again (${p.label}): say "stop" if you do not want that.`;
+}
+
 /** A stop came right after the last look: what that look saw is no result any more. */
 const asCancelled = (res: StartResult): StartResult => ({ ...res, outcome: "cancelled", wrongMode: undefined, detail: res.sent ? recalledText() : CANCELLED_TEXT.stopped });
 
@@ -268,7 +274,9 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
       return res;
     }
     await twice(() => afterStart(db, id, res, what, t.now(), retry));
-    return (await twice(cancelled).catch(() => null)) === "stopped" ? asCancelled(res) : res; // saved by now: an error here changes nothing
+    // Saved by now: an error here changes nothing.
+    if ((await twice(cancelled).catch(() => null)) === "stopped") return asCancelled(res);
+    return res.outcome === "busy" ? { ...res, detail: res.detail + (await mayRepeat(db).catch(() => "")) } : res;
   } catch (e) {
     // Only saving it failed. An error would read as if nothing had been sent, and the automation would send it again. That is right
     // only for its own first start on which the robot did nothing: no saved start follows that one up, and the next check looks

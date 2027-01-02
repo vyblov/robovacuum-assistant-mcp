@@ -95,7 +95,9 @@ flowchart TD
   dry --> back["After the clean:<br/>put the mode back"]
 ```
 
-The diagram leaves out the details. All the rules are in one table in `worker/src/slot.ts`, strongest first, and the first one that fits decides.
+The diagram leaves out the details. The rules for a dry clean that has not reached the robot yet are in one table in `worker/src/slot.ts`, strongest first, and the first one that fits decides.
+
+A dry clean that the robot accepted but did not begin is sent again at the next checks, at most twice. `handlePendingStart` in `worker/src/watchdog.ts` decides that: not after a stop, not when the robot or the dock has done anything since, and not once the automation is off, quiet hours have begun or the schedule in the robot has changed.
 
 With a battery below 20 % the program first waits for the charge, but at the last check of the 3 hours it starts anyway.
 
