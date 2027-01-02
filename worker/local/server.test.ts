@@ -121,12 +121,23 @@ test("a long request that is refused does not cost the connection to the runtime
   assert.ok(connections < REQUESTS / 2, `${connections} connections for ${REQUESTS} requests`);
 });
 
+const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
+const register = (address: string, host?: string) =>
+  call("/register", { method: "POST", host, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [address], client_name: "Claude", token_endpoint_auth_method: "none" }) });
+
 test("Claude can register here too: the day's count finds the database", async () => {
-  const ask = (address: string) =>
-    call("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [address], client_name: "Claude", token_endpoint_auth_method: "none" }) });
-  assert.equal((await ask("https://claude.ai/some/other/page")).status, 400);
-  const r = await ask("https://claude.ai/api/mcp/auth_callback");
+  assert.equal((await register("https://claude.ai/some/other/page")).status, 400);
+  const r = await register(CLAUDE);
   assert.equal(r.status, 201, r.text);
+});
+
+test("Claude can be connected through the public address, whichever address was opened first", async () => {
+  for (const [host, origin] of [[undefined, app.url], ["vacuum.example", "https://vacuum.example"]] as const) {
+    const client_id = JSON.parse((await register(CLAUDE, host)).text).client_id as string;
+    const ask = { response_type: "code", client_id, redirect_uri: CLAUDE, state: "s", code_challenge: "c".repeat(43), code_challenge_method: "S256", resource: `${origin}/mcp` };
+    const page = await call(`/authorize?${new URLSearchParams(ask)}`, { host });
+    assert.equal(page.status, 200, `${origin}: ${page.text}`);
+  }
 });
 
 test("a request that comes one byte at a time takes no more memory than its size", { timeout: 60_000 }, async () => {

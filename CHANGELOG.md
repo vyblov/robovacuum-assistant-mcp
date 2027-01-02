@@ -24,6 +24,7 @@ What changed for somebody who runs the program. If an update needs a step by han
 - The automation no longer sends its dry clean a second time when quiet hours have begun meanwhile or the schedule in the robot has changed.
 - If you start a clean while the robot or the dock is still busy with an earlier one, the refusal no longer makes the program forget the earlier one. The answer says so if that one may still be sent again.
 - Emptying the dust bin, washing the mop and drying it are no longer sent to a robot that was stopped in the middle of a room. Its state there is "idle", as it can be on the dock; now the history decides. A robot that is idle on its dock, but was last seen elsewhere, is refused them too, and the answer says what to do.
+- At home with `PUBLIC_URL`, Claude and ChatGPT can be connected also after the program was opened through `localhost`. Before, connecting then failed until the next start of the program.
 - New, and off until you set it up: [messages to your phone](docs/alerts.md) through ntfy or another address of yours, when something needs you. For example, the Xiaomi login has expired, neither the scheduled clean nor the dry one started, or the robot has not been reached for an hour.
 
 ## 0.1.0

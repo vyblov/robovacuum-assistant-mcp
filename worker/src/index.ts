@@ -137,7 +137,8 @@ export default {
     // /callback and /callback/google are not counted: they write only after a counted /authorize.
     const signingIn = url.pathname === "/authorize" || (url.pathname === "/register" && request.method === "POST");
     if (signingIn && (await burstRefused(request, env, url.pathname))) return tooMany("Too many requests. Try again in a minute.", 60);
-    return oauth(url.origin).fetch(request, env, ctx);
+    // A copy: the library leaves its helpers in the object it is given, and those of one address do not fit another.
+    return oauth(url.origin).fetch(request, { ...env }, ctx);
   },
   async scheduled(_controller, env, _ctx) {
     const report = await tick(env);
