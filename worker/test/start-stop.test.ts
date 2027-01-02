@@ -393,7 +393,7 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
     robot.startSteps = [{ status: 6, faults: [210009] }];
     const r = await start({ mode: "wet" });
     expect(r).toMatchObject({ result: "failed", stoppedByHand: false });
-    expect(r.detail).toContain("The robot did not start: could not get back to the dock");
+    expect(r.detail).toContain("The robot set off, but then it reported: could not get back to the dock");
   });
 
   it("just after it set off: that start is over, whatever the robot shows later", async () => {
@@ -471,6 +471,18 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
       expect(starts()).toHaveLength(1);
     });
   }
+
+  it("only the first look after the start command reads: it is too old for a second one", async () => {
+    robot.wakeAfterPolls = NEVER;
+    const getProps = robot.getProps.bind(robot);
+    const since = clock.t;
+    robot.getProps = async (props) => {
+      if (clock.t - since > 5000) throw new Error("Xiaomi cloud did not answer in 15 s");
+      return getProps(props);
+    };
+    await start({ mode: "dry" });
+    expect(starts()).toHaveLength(1);
+  });
 
   it("the dock begins the wet clean of the robot's own schedule just after a dry start: no second command", async () => {
     robot.wakeAfterPolls = NEVER;
