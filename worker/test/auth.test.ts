@@ -823,45 +823,44 @@ describe("Google sign-in", () => {
     expect(await googleGrants()).toBe(before);
   });
 
-  it("refuses an ID token that is not for this sign-in, and an address Google did not verify", async () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  const NOT_VALID = "confirmation of the sign-in is not valid";
+  const NOT_VERIFIED = "has not verified the email address";
+  const badTokens: [string, (g: URL) => Record<string, unknown> | string, string][] = [
+    ["another app's token", (g) => claimsFor(g, { aud: "other.apps.googleusercontent.com" }), NOT_VALID],
+    ["audience as a list", (g) => claimsFor(g, { aud: [GOOGLE_CLIENT] }), NOT_VALID],
+    ["another issuer", (g) => claimsFor(g, { iss: "https://evil.example" }), NOT_VALID],
+    ["issuer with a slash", (g) => claimsFor(g, { iss: "https://accounts.google.com/" }), NOT_VALID],
+    ["expired", (g) => claimsFor(g, { exp: now() - 5 }), NOT_VALID],
+    ["expiry as text", (g) => claimsFor(g, { exp: String(now() + 3600) }), NOT_VALID],
+    ["another nonce", (g) => claimsFor(g, { nonce: "x".repeat(43) }), NOT_VALID],
+    ["no nonce", (g) => claimsFor(g, { nonce: undefined }), NOT_VALID],
+    ["no sub", (g) => claimsFor(g, { sub: undefined }), NOT_VALID],
+    ["empty sub", (g) => claimsFor(g, { sub: "" }), NOT_VALID],
+    ["not a JWT", () => "not-a-jwt", NOT_VALID],
+    ["payload not JSON", () => `e30.${base64url(new TextEncoder().encode("{oops"))}.sig`, NOT_VALID],
+    ["unverified address", (g) => claimsFor(g, { email_verified: false }), NOT_VERIFIED],
+    ["unverified address as text", (g) => claimsFor(g, { email_verified: "false" }), NOT_VERIFIED],
+    ["no email_verified", (g) => claimsFor(g, { email_verified: undefined }), NOT_VERIFIED],
+    ["no address", (g) => claimsFor(g, { email: undefined }), NOT_VERIFIED],
+  ];
+  // One test for each, so that none of them runs out of time on a busy computer.
+  it.each(badTokens)("refuses an ID token that is not for this sign-in, or whose address Google did not verify: %s", async (label, claims, text) => {
     const before = await googleGrants();
-    const client = await claudeClient(new Browser("198.18.6.1"));
-    const now = Math.floor(Date.now() / 1000);
-    const cases: [string, (g: URL) => Record<string, unknown> | string, string][] = [
-      ["another app's token", (g) => claimsFor(g, { aud: "other.apps.googleusercontent.com" }), "confirmation of the sign-in is not valid"],
-      ["audience as a list", (g) => claimsFor(g, { aud: [GOOGLE_CLIENT] }), "confirmation of the sign-in is not valid"],
-      ["another issuer", (g) => claimsFor(g, { iss: "https://evil.example" }), "confirmation of the sign-in is not valid"],
-      ["issuer with a slash", (g) => claimsFor(g, { iss: "https://accounts.google.com/" }), "confirmation of the sign-in is not valid"],
-      ["expired", (g) => claimsFor(g, { exp: now - 5 }), "confirmation of the sign-in is not valid"],
-      ["expiry as text", (g) => claimsFor(g, { exp: String(now + 3600) }), "confirmation of the sign-in is not valid"],
-      ["another nonce", (g) => claimsFor(g, { nonce: "x".repeat(43) }), "confirmation of the sign-in is not valid"],
-      ["no nonce", (g) => claimsFor(g, { nonce: undefined }), "confirmation of the sign-in is not valid"],
-      ["no sub", (g) => claimsFor(g, { sub: undefined }), "confirmation of the sign-in is not valid"],
-      ["empty sub", (g) => claimsFor(g, { sub: "" }), "confirmation of the sign-in is not valid"],
-      ["not a JWT", () => "not-a-jwt", "confirmation of the sign-in is not valid"],
-      ["payload not JSON", () => `e30.${base64url(new TextEncoder().encode("{oops"))}.sig`, "confirmation of the sign-in is not valid"],
-      ["unverified address", (g) => claimsFor(g, { email_verified: false }), "has not verified the email address"],
-      ["unverified address as text", (g) => claimsFor(g, { email_verified: "false" }), "has not verified the email address"],
-      ["no email_verified", (g) => claimsFor(g, { email_verified: undefined }), "has not verified the email address"],
-      ["no address", (g) => claimsFor(g, { email: undefined }), "has not verified the email address"],
-    ];
-    let n = 1;
-    for (const [label, claims, text] of cases) {
-      const b = new Browser(`198.18.6.${++n}`);
-      const google = await startGoogle(b, client);
-      stubGoogle(googleTokens(claims(google)));
-      const cb = await googleCallback(b, google);
-      expect(cb.status, label).toBe(403);
-      expect(cb.headers.get("Location"), label).toBeNull();
-      expect(await cb.text(), label).toContain(text);
-      vi.restoreAllMocks();
-    }
+    const b = new Browser(`198.18.6.${badTokens.findIndex(([l]) => l === label) + 1}`);
+    const google = await startGoogle(b, await claudeClient(b));
+    stubGoogle(googleTokens(claims(google)));
+    const cb = await googleCallback(b, google);
+    expect(cb.status).toBe(403);
+    expect(cb.headers.get("Location")).toBeNull();
+    expect(await cb.text()).toContain(text);
     expect(await googleGrants()).toBe(before);
+  });
 
-    // Both issuer spellings Google documents, and email_verified as the text "true", are accepted.
-    for (const over of [{ iss: "accounts.google.com" }, { email_verified: "true" }]) {
-      const b = new Browser(`198.18.6.${++n}`);
-      const google = await startGoogle(b, client);
+  it("accepts both issuer spellings that Google documents, and email_verified as the text \"true\"", async () => {
+    for (const [i, over] of [{ iss: "accounts.google.com" }, { email_verified: "true" }].entries()) {
+      const b = new Browser(`198.18.6.${100 + i}`);
+      const google = await startGoogle(b, await claudeClient(b));
       stubGoogle(googleTokens(claimsFor(google, over)));
       const cb = await googleCallback(b, google);
       expect(cb.status, JSON.stringify(over)).toBe(302);
