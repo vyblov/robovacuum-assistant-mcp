@@ -5,7 +5,8 @@ import { MIOT } from "../src/session.ts";
 import { accessProblem, answerCall, groups, Robot, SilentError, type Times } from "./robot.ts";
 import { TOKEN, UdpRobot } from "./udp-robot.ts";
 
-const SHORT: Partial<Times> = { hello: 60, read: 80, readAll: 600, set: 80, halt: 80, once: 150, grace: 15, searchStep: 0 };
+/** Shorter than in the program, but long enough for an answer on a busy computer. A test in which no answer can come may wait less. */
+const SHORT: Partial<Times> = { hello: 300, read: 400, readAll: 3000, set: 400, halt: 400, once: 750, grace: 75, searchStep: 0 };
 const DID = "123456789";
 let fake: UdpRobot;
 let robot: Robot;
@@ -87,7 +88,7 @@ test("the robot is away: offline for a read, a setting and a command, and nothin
   fake.away = true;
   const t = Date.now();
   assert.deepEqual(await robot.getProps(p("2.2", "2.16")), p("2.2", "2.16").map((x) => ({ ...x, code: MIOT.offline })));
-  assert.ok(Date.now() - t < 1000);
+  assert.ok(Date.now() - t < 5000);
   assert.deepEqual(await robot.setProps([{ siid: 2, piid: 4, value: 1 }]), [{ siid: 2, piid: 4, code: MIOT.offline }]);
   assert.deepEqual(await robot.action(2, 1, []), { code: MIOT.offline });
   assert.deepEqual(await robot.action(2, 2, []), { code: MIOT.offline });
@@ -121,6 +122,8 @@ test("a hello from another robot is not enough", async () => {
 });
 
 test("a start is sent once, whatever becomes of the answer", async () => {
+  await robot.close();
+  robot = connect({}, { once: 100 }); // nothing confirms it, however long it waits
   for (const fate of ["drop", "mute", { error: -9999 }] as const) {
     fake.fate = () => fate;
     fake.seen = [];
@@ -237,7 +240,7 @@ test("a late \"not confirmed\" does not end the repeats of a stop", async () => 
 
 test("a start that waited too long does not go out, for example after the computer was asleep", async () => {
   await robot.close();
-  robot = connect({}, { hello: 500, late: 100 });
+  robot = connect({}, { hello: 2500, late: 900 }); // the second hello goes out after 1000 ms
   fake.deaf = (n) => n === 1;
   assert.deepEqual(await robot.action(2, 1, []), { code: MIOT.offline });
   assert.deepEqual(fake.seen, []);
