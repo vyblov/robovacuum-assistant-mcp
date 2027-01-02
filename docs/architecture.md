@@ -110,3 +110,9 @@ If you stop or pause the robot, or send it to the dock, through the program at o
 - The format of the robot's own schedule is undocumented, so you tell the Worker once when your wet cleans are scheduled (`set_auto_dry`, or the panel). The times are in the zone `TIMEZONE`.
 - The messages to the phone need no list of their own of what went wrong. The history line that needs the owner has a mark (`alert` in its data), and after each check `alerts.ts` looks at the lines that came since the last message. Two things have no marked line: an error that came twice in a row, and the robot that was not reached for an hour. All that is due goes out in one request, and a row in the database lets only one of two checks at the same moment send it. What was sent is written down only after the server took it.
 - A setting is changed only if its old value could be read, because otherwise it could not be put back.
+
+## How a release is made
+
+1. In the folder `worker`: `npm version 0.2.0 --no-git-tag-version` (with the new number). Write the same number into `APP_VERSION` in `src/name.ts`.
+2. In `CHANGELOG.md`, put the number in the place of "Unreleased", and the date below it, as with 0.1.0. A test compares the three places.
+3. When the tests have passed on `main`, [publish a release](https://github.com/vyblov/robovacuum-assistant-mcp/releases/new) with the tag `v0.2.0` and the entry of the changelog. A tag alone is not enough: [SECURITY.md](../SECURITY.md#which-version) tells people to watch the releases.
