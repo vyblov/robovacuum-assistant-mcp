@@ -611,7 +611,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   try {
     res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: signs.docked === "paused" });
   } catch (e) {
-    await retryLater((e as Error).message); // nearly always before any start command: see startClean
+    await retryLater((e as Error).message); // startClean throws only while nothing was sent that could run; an error while its result is saved ends here too
     return true;
   }
   if (res.outcome === "cancelled") {

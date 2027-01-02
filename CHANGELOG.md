@@ -13,6 +13,7 @@ What changed for somebody who runs the program. If an update needs a step by han
 - A "Stop" that overtook a start or "Resume" in Xiaomi's cloud, or that the robot seems to have missed, is sent once more by the program itself. The history names it.
 - On Windows the login opens the picture with the QR code also when the name of a folder above it has an `&` in it. Before, Windows took the rest of the name for a command.
 - Requests that the sign-in of the connector refuses, for example with a wrong password or from an unknown app, no longer use up the 50 a day for everyone together. So they can no longer keep you from connecting a new app until the next day. Correct requests from a stranger still can.
+- If the program's database does not answer in the middle of a start, the program goes on looking at the robot and sends no second command. Before, it reported an error as if nothing had been sent, and the automation sent the start again at the next check.
 
 ## 0.1.0
 
