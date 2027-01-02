@@ -306,7 +306,7 @@ describe("what needs the owner", () => {
     expect(await checks(AT_10 + 10 * MIN)).toEqual([DRY]);
   });
 
-  for (const [why, change] of [["quiet hours began", () => (robot.dnd = true)], ["it is not on the dock", () => (robot.status = 11)]] as const) {
+  for (const [why, change] of [["quiet hours began", () => (robot.dnd = true)], ["it is not on the dock", () => (robot.status = 11)], ["its state is unknown to the program", () => (robot.status = 99)]] as const) {
     it(`dry: one try failed, and the next one cannot be made because ${why}`, async () => {
       await checks(AT_10 + 5 * MIN);
       for (const a of ["2.1", "2.4"]) robot.refuseActions.add(a);

@@ -603,7 +603,7 @@ async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg
   if (decision === "start") return startInstead(db, client, facts, signs, existing, deps);
   const { outcome, detail, kind, message, data } = closingOf(decision, facts);
   /** An earlier try did not go out, and there is no other one: the robot cannot go any more, or the checks were missing until it was too late. */
-  const gaveUp = facts.triedBefore && (decision === "not_on_dock" || decision === "quiet_hours" || decision === "not_watched");
+  const gaveUp = facts.triedBefore && ["not_on_dock", "quiet_hours", "not_watched", "unknown_state"].includes(decision);
   if (await decide(db, slot, existing, outcome, detail, facts.now)) await addEvent(db, facts.now, kind, message, gaveUp ? { ...data, alert: "dry" } : data);
   return false;
 }
@@ -619,14 +619,15 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
     const tries = (existing?.tries ?? 0) + 1;
     const more = tries < SLOT_MAX_TRIES && !signs.lastCheck;
     const reason = why.replace(/\.$/, "");
-    // Not "starting" any more: the automation was turned off meanwhile (endRetries), so there is no other try to promise.
+    // Not "starting" any more: a stop came meanwhile, or the automation was turned off. There is no other try to promise, and the row says why (endRetries).
     const later = more && (await moveSlot(db, { key: slot.key, tries }, "starting", "retry", reason, deps.now()));
+    const calledOff = more && !later ? (await getSlot(db, slot.key))?.detail : null;
     if (!more) await updateSlot(db, slot.key, "dry_error", reason, deps.now());
     await addEvent(
       db,
       deps.now(),
       "auto_dry_failed",
-      `The scheduled clean at ${slot.time} did not start, and the dry clean could not be started: ${reason}.${later ? " The program will try again in 5 minutes." : more ? " The program will not try again: the automation was turned off." : ""}`,
+      `The scheduled clean at ${slot.time} did not start, and the dry clean could not be started: ${reason}.${later ? " The program will try again in 5 minutes." : calledOff ? ` The program will not try again: ${calledOff}.` : ""}`,
       { steps, alert: more ? undefined : "dry" },
     );
   };

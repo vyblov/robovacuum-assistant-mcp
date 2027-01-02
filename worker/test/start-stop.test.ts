@@ -296,6 +296,15 @@ describe("a stop while a start is being checked", () => {
     expect(await stopAtEveryMoment(missed, (db, client) => runTick(db, tickDeps(client, clock)))).toBeGreaterThan(8);
   }, 30_000);
 
+  it("just after a try of the automatic dry clean failed: the history does not say that the automation was turned off", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10 + 5 * MIN);
+    robot.throwOnce.add("setProps");
+    await runTick(dbWith("UPDATE slots SET outcome = ?, detail = ?, tries", () => command()), tickDeps(robot, clock));
+    const line = (await events()).find((e) => e.kind === "auto_dry_failed")!.message;
+    expect(line).toContain("The program will not try again: stopped by a command.");
+  });
+
   it("then an error of the cloud: the automatic dry clean is not tried again because of it", async () => {
     await schedule();
     await ticksUntil(robot, clock, AT_10 + 5 * MIN);
