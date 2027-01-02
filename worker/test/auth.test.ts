@@ -422,7 +422,7 @@ describe("sign-in pages", () => {
     const b = new Browser("192.0.2.45");
     const client = await oauthClient(b, { redirect_uris: [CLAUDE_REDIRECT], client_name: markup, token_endpoint_auth_method: "none" });
     const consent = await page(await b.fetch(client.authorizeUrl), 200, "asks for access to the robot vacuum");
-    for (const text of ["<label>Password<br>", ">Allow</button>", ">Decline</button>", ">Sign in with GitHub</button>", "only the account octo-owner", "The token will be sent to: <b>claude.ai</b>"]) {
+    for (const text of ["<label>Password<br>", ">Allow</button>", ">Decline</button>", ">Sign in with GitHub</button>", "only the account octo-owner", "The token will be sent to: <b>claude.ai</b>", "If somebody sent you this link, close the page."]) {
       expect(consent).toContain(text);
     }
     expect(consent.split("&#60;img src=x onerror=&#34;alert(1)&#34;&#62;")).toHaveLength(3); // the sentence and the form

@@ -295,6 +295,7 @@ ${handle}<input type="hidden" name="action" value="approve-password">
   const body = `<div class="box">
 <p>${client} asks for access to the robot vacuum: to see its state, start and stop cleaning and send it to the dock.</p>
 <p class="muted">The token will be sent to: <b>${escapeHtml(a.host)}</b></p>
+<p>Allow this only if you have just started to connect Claude or ChatGPT yourself. If somebody sent you this link, close the page.</p>
 <p class="muted">To allow it, ${ways.join(" or ")}.</p>
 ${status === 403 ? `<p class="warn">Wrong password. Try again.</p>\n` : ""}${password ? passwordForm : ""}<form method="post" action="/authorize">
 ${handle}
