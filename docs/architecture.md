@@ -21,6 +21,7 @@ MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, O
 | `vacuum.ts` | property and action numbers, starting a clean, dock commands, consumables |
 | `halt.ts` | after stop, pause and "to the dock": looking whether the robot obeys, and sending the command once more |
 | `watchdog.ts` | the cron job: missed cleans, repeated starts, putting settings back |
+| `slot.ts` | the rules for a missed clean: start a dry one, wait, or leave it |
 | `schedule.ts`, `time.ts` | settings of the automation, local time |
 | `rooms.ts`, `map.ts` | the robot's map: room names, and the picture that `worker/public/map.js` draws in the panel |
 | `session.ts` | the way to the robot, directly or through the cloud; keeping and renewing the Xiaomi login |
@@ -89,6 +90,8 @@ flowchart TD
   free -->|"yes"| dry["Switch to vacuum only, start,<br/>check that it moved"]
   dry --> back["After the clean:<br/>put the mode back"]
 ```
+
+The diagram leaves out the details. All the rules are in one table in `worker/src/slot.ts`, strongest first, and the first one that fits decides.
 
 With a battery below 20 % the program first waits for the charge, but at the last check of the 3 hours it starts anyway.
 

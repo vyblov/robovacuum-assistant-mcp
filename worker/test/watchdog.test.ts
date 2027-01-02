@@ -5,7 +5,7 @@ import { getSetting, putSetting } from "../src/store.ts";
 import { homeZone, localToUtc } from "../src/time.ts";
 import { parseFaultIds } from "../src/vacuum.ts";
 import { lastPlaceIsDock, runTick } from "../src/watchdog.ts";
-import { Clock, callTool, dbWith, events, FakeRobot, mcpDeps, resetDb, TZ, tickDeps, ticksUntil } from "./helpers.ts";
+import { Clock, callTool, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, TZ, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, Kyiv is UTC+2. The owner's wet clean is scheduled at 10:00 local.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);
@@ -1394,5 +1394,29 @@ describe("the time zone of the home", () => {
     await ticksUntil(robot, clock, AT_10 + 10 * MIN, { tz: "Etc/UTC" });
     expect((await slot("2026-12-12T08:00"))!.outcome).toBe("dry_started");
     expect(await kinds()).not.toContain("timezone");
+  });
+});
+
+describe("questions to the database", () => {
+  // Cloudflare allows 1,000 in one run on the free plan, and a batch counts as one: https://developers.cloudflare.com/d1/platform/limits/
+  it("a check that closes five scheduled cleans and starts a dry clean for the sixth stays far below the limit, with three days of history", async () => {
+    await resetDb();
+    const robot = new FakeRobot();
+    robot.status = 1; // idle: the history has to tell where it is
+    robot.ignoreStarts = 1;
+    const times = ["10:00", "10:20", "10:40", "11:00", "11:20", "11:40"]; // six are the most that can be set
+    await schedule({ times });
+    const clock = new Clock(AT_10 + 115 * MIN);
+    const seen = env.DB.prepare("INSERT INTO observations (at_ms, status, faults, mode, battery, area, clean_s, dnd) VALUES (?, 9, '[]', 3, 100, NULL, NULL, 0)");
+    await env.DB.batch(Array.from({ length: 3 * 288 }, (_, i) => seen.bind(clock.t - (i + 1) * 5 * MIN)));
+    // All six wait for another try; a stop after the fifth time closes five of them.
+    const waits = env.DB.prepare("INSERT INTO slots (key, at_ms, outcome, detail, decided_ms) VALUES (?, ?, 'retry', '1', 0)");
+    await env.DB.batch(times.map((time, i) => waits.bind(`2026-12-12T${time}`, AT_10 + i * 20 * MIN)));
+    await putSetting(env.DB, "last_stop_ms", AT_10 + 90 * MIN, 0);
+    let asked = 0;
+    await runTick(hookedDb((ask) => (asked++, ask())), tickDeps(robot, clock));
+    expect((await kinds()).filter((k) => k.startsWith("auto_dry"))).toEqual([...Array<string>(5).fill("auto_dry_skipped"), "auto_dry"]);
+    expect(asked).toBeGreaterThan(50); // else this is not the long check that it was made for
+    expect(asked).toBeLessThan(120); // 83 when this was written; one question for each observation would already be too many
   });
 });

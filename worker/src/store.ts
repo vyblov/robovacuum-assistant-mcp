@@ -32,7 +32,12 @@ export type Observation = {
   dnd: boolean | null;
 };
 type ObservationRow = Omit<Observation, "faults" | "dnd"> & { faults: string | null; dnd: number | null };
-export type SlotRow = { key: string; at_ms: number; outcome: string; detail: string | null; decided_ms: number };
+/**
+ * What became of a scheduled wet clean. `retry`: the dry clean is tried again at a later check. `starting`: a run is starting it
+ * now. `started`, `skipped`, `not_started`: closed without one (closingOf in slot.ts). The rest: how the dry clean went.
+ */
+export type SlotOutcome = "retry" | "starting" | "started" | "skipped" | "not_started" | "dry_started" | "dry_accepted" | "dry_cancelled" | "dry_failed" | "dry_error";
+export type SlotRow = { key: string; at_ms: number; outcome: SlotOutcome; detail: string | null; decided_ms: number };
 
 const EVENTS_KEEP_MS = 90 * 86_400_000;
 const OBSERVATIONS_KEEP_MS = 3 * 86_400_000;
@@ -151,12 +156,12 @@ export async function decideSlot(db: D1Database, slot: Omit<SlotRow, "decided_ms
   return (res.meta.changes ?? 0) > 0;
 }
 
-export async function updateSlot(db: D1Database, key: string, outcome: string, detail: string | null, now: number): Promise<void> {
+export async function updateSlot(db: D1Database, key: string, outcome: SlotOutcome, detail: string | null, now: number): Promise<void> {
   await db.prepare("UPDATE slots SET outcome = ?, detail = ?, decided_ms = ? WHERE key = ?").bind(outcome, detail, now, key).run();
 }
 
 /** Re-claims a slot left as `from` (e.g. "retry"), with a new detail if given; returns false if another run took it first. */
-export async function reclaimSlot(db: D1Database, key: string, from: string, to: string, now: number, detail: string | null = null): Promise<boolean> {
+export async function reclaimSlot(db: D1Database, key: string, from: SlotOutcome, to: SlotOutcome, now: number, detail: string | null = null): Promise<boolean> {
   const res = await db
     .prepare("UPDATE slots SET outcome = ?, detail = COALESCE(?, detail), decided_ms = ? WHERE key = ? AND outcome = ?")
     .bind(to, detail, now, key, from)
@@ -294,7 +299,7 @@ export async function endHalt(db: D1Database, now: number): Promise<boolean> {
  * before `sinceMs` are over anyway. Returns the local times of those whose next try was announced in the history.
  */
 export async function cancelSlotRetry(db: D1Database, sinceMs: number, why: string): Promise<string[]> {
-  const give = (from: string) =>
+  const give = (from: SlotOutcome) =>
     db.prepare("UPDATE slots SET outcome = 'dry_cancelled', detail = ? WHERE outcome = ? AND at_ms >= ? RETURNING key").bind(why, from, sinceMs);
   const [retry] = await db.batch<Pick<SlotRow, "key">>([give("retry"), give("starting")]);
   return retry!.results.map((r) => r.key.slice(r.key.indexOf("T") + 1)).sort(); // the key is "2026-12-12T10:00"
