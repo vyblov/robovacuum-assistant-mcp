@@ -287,7 +287,8 @@ describe("cloud client", () => {
     const later = new CloudClient(env.DB, seed(), { fetch: fetchFn, now: () => 5_000_000 + 60_000 });
     await expect(later.getProps([{ siid: 2, piid: 2 }])).rejects.toBeInstanceOf(ReloginRequired);
     expect(renewCalls()).toBe(1);
-    const ev = await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'relogin_required'").first<{ n: number }>();
+    const ev = await env.DB.prepare("SELECT COUNT(*) AS n, message FROM events WHERE kind = 'relogin_required'").first<{ n: number; message: string }>();
+    expect(ev?.message).toContain("with Docker `docker exec -it robovacuum-assistant npm run login`");
     expect(ev!.n).toBe(1);
   });
 

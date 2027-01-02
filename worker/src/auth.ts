@@ -29,8 +29,6 @@ export type GithubProps = { provider?: "github"; githubId: number; login: string
 export type GoogleProps = { provider: "google"; sub: string; email: string; name: string | null };
 /** A sign-in with the owner's password; `tag` stops matching when the password changes. */
 export type PasswordProps = { provider: "password"; tag: string };
-/** What a grant carries to /mcp (encrypted in KV by workers-oauth-provider). */
-export type Props = GithubProps | GoogleProps | PasswordProps;
 
 type AccessEnv = {
   ALLOWED_GITHUB_ID: string;

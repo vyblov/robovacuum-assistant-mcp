@@ -38,7 +38,7 @@ describe("MCP tools", () => {
 
   it("vacuum_status without a Xiaomi login explains what to do", async () => {
     const { data } = await callTool("vacuum_status", {}, mcpDeps(null, clock));
-    expect(data.robot.error).toContain("xiaomi-login");
+    for (const command of ["`npm run login`", "`docker exec -it robovacuum-assistant npm run login`", "`npm run login -- --upload`"]) expect(data.robot.error).toContain(command);
   });
 
   it("start_cleaning dry for the whole home switches the mode, starts and confirms", async () => {
