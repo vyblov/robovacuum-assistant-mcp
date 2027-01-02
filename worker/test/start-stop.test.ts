@@ -9,7 +9,7 @@ import { startClean } from "../src/start.ts";
 import { FLOOR } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
 import { AuthError } from "../src/xiaomi.ts";
-import { callTool, Clock, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, saveConfig, tickDeps, ticksUntil } from "./helpers.ts";
+import { callTool, Clock, dbWith, events, failingDb, FakeRobot, hookedDb, mcpDeps, resetDb, saveConfig, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, 10:00 in Kyiv: the scheduled wet clean.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);
@@ -1031,6 +1031,26 @@ describe("the database fails while the owner stops the robot", () => {
       expect(r.detail).not.toContain("D1_ERROR");
     });
   }
+
+  /** The login is read from the database before any command. */
+  const loginFrom = (db: D1Database) => Object.assign(robot, { prepare: async () => void (await getSetting(db, "session")) });
+
+  for (const [c, action] of [["stop", "2.2"], ["dock", "2.3"], ["pause", "2.7"], ["stop_wash", "2.31"]] as const) {
+    it(`at the login, before ${c} could go out: it is read once more`, async () => {
+      robot.status = c === "stop_wash" ? 7 : 16;
+      loginFrom(failingDb("settings"));
+      expect(await command(c)).toMatchObject({ ok: true });
+      expect(robot.log).toEqual([`action ${action} []`]);
+    });
+  }
+
+  it("and the login cannot be read at all: the error says that nothing was sent, and what to do instead", async () => {
+    robot.status = 16;
+    loginFrom(failingDb("settings", { times: NEVER }));
+    await expect(command("dock")).rejects.toThrow('D1_ERROR: storage is not available. The command "to the dock" was not sent: use the button on the robot or the Mi Home app.');
+    await expect(command("locate")).rejects.toThrow(/^D1_ERROR: storage is not available$/);
+    expect(robot.log).toEqual([]);
+  });
 
   it("for a moment only: the stop is saved after it was sent, and nothing more is said", async () => {
     robot.ignoreStarts = 2;

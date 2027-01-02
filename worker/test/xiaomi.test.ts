@@ -19,7 +19,7 @@ import {
   unb64,
   utf8,
 } from "../src/xiaomi.ts";
-import { Clock, dbWith, mcpDeps, resetDb } from "./helpers.ts";
+import { Clock, dbWith, failingDb, mcpDeps, resetDb } from "./helpers.ts";
 
 const hex = (u: Uint8Array) => Array.from(u, (b) => b.toString(16).padStart(2, "0")).join(" ");
 
@@ -332,6 +332,12 @@ describe("cloud client", () => {
     expect(working.hits.filter((h) => h.url.includes("serviceLogin"))).toHaveLength(0);
     const renew = await env.DB.prepare("SELECT value FROM settings WHERE key = 'renew'").first<{ value: string }>();
     expect(JSON.parse(renew!.value)).toMatchObject({ lastError: null, freshRefused: 0 });
+  });
+
+  it("gives the answer of the cloud also when the database fails just after it: the robot may have obeyed already", async () => {
+    const { fetchFn } = fakeXiaomi(new Set(["st-old"]));
+    const client = new CloudClient(failingDb("key = 'renew'"), seed(), { fetch: fetchFn, now: () => 5_000_000 });
+    expect((await client.getProps([{ siid: 2, piid: 2 }]))[0]!.value).toBe(9);
   });
 
   it("treats a broken STS step as temporary and keeps the rotated passToken", async () => {

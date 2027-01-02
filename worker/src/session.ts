@@ -275,7 +275,8 @@ export class CloudClient implements MiotClient {
         throw new CloudError(`${message} (${e2.message})`);
       }
     }
-    await this.noteAccepted();
+    // The cloud has answered, and the robot may have obeyed already: an error here must not look like one of the command.
+    await this.noteAccepted().catch(() => {});
     return json;
   }
 

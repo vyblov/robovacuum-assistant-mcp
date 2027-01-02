@@ -97,6 +97,9 @@ const EVENTS_KEEP_MS = 90 * 86_400_000;
 const OBSERVATIONS_KEEP_MS = 3 * 86_400_000;
 const SLOTS_KEEP_MS = 30 * 86_400_000;
 
+/** Once more, if the first try fails: a database that fails for a moment must not decide what happens to the robot. */
+export const twice = <T>(work: () => Promise<T>): Promise<T> => work().catch(work);
+
 /** A setting and when it was last written, or null. */
 export async function getSettingRow<K extends keyof Saved>(db: D1Database, key: K): Promise<{ value: Saved[K]; updatedMs: number } | null> {
   const row = await db.prepare("SELECT value, updated_ms FROM settings WHERE key = ?").bind(key).first<{ value: string; updated_ms: number }>();

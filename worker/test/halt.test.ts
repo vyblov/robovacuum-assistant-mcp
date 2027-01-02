@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Command, defaultDeps, type Deps, runCommand, startCleaning } from "../src/actions.ts";
 import { judgeHalt } from "../src/halt.ts";
 import { cancelStart, claimStart, forgetRobot, getSetting, putSetting } from "../src/store.ts";
-import { Clock, events, FakeRobot, hookedDb, mcpDeps, resetDb } from "./helpers.ts";
+import { Clock, events, failingDb, FakeRobot, hookedDb, mcpDeps, resetDb } from "./helpers.ts";
 
 const T0 = Date.UTC(2026, 11, 12, 7, 30);
 const MIN = 60_000;
@@ -351,6 +351,19 @@ describe("something newer comes while the program looks", () => {
     robot.ignoreHalts = 1;
     await command("stop", { sleep: at(5000, () => forgetRobot(env.DB, clock.t)) });
     expect(stops()).toHaveLength(1);
+  });
+
+  it("'resume' long after a pause, and the database fails just then: no old stop follows it", async () => {
+    for (const times of [1, 2]) {
+      await resetDb();
+      [robot, clock] = [new FakeRobot(), new Clock(T0)];
+      robot.status = 4;
+      await command("pause");
+      clock.advance(20 * MIN);
+      const r = await runCommand(failingDb("DELETE FROM settings WHERE key = 'halt'", { times }), mcpDeps(robot, clock), "resume");
+      expect(r.ok).toBe(true);
+      expect(robot.log).toEqual([SENT.pause, "action 2.8 []"]);
+    }
   });
 
   it("'resume' while the program only puts settings back goes out as before", async () => {
