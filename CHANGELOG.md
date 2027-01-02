@@ -19,6 +19,8 @@ What changed for somebody who runs the program. If an update needs a step by han
 - When the database fails for a moment, "Stop", "Pause" and "To the dock" go out all the same. If the login cannot be read from it at all, the answer says that the command was not sent. Before, it was only an error of the database.
 - Two changes at the same moment are both saved: two settings of the automation, for example one in the panel and one through Claude, or two names of rooms. Before, one of them could get lost, although the answer said that it was saved.
 - The program looks at the robot once more just before it puts the mode and the other settings back after a clean. Before, a new clean in the same mode that began at that very moment could get the old mode. The moment in which this can still happen is shorter now ([limits](docs/limits.md)).
+- At home a request that the program refuses always gets its answer. Before, "The program did not answer" (502) came now and then in its place.
+- Newer versions of the libraries for the sign-in, for MCP and for the program at home. `npm ci`, which the [update](docs/update.md) contains, or a new Docker image brings them.
 - When a check of the automation does not work, the log says why, once per problem. Before, only the history in the panel had it. At home the log is the window of the program or `docker logs robovacuum-assistant`.
 - The running version stands at the bottom of the panel, and `vacuum_status` names it.
 - The mode and the other settings no longer go back while the robot stands on the floor in the middle of a clean with an error. Before, they did when its own water tank had run dry, and when it had left the dock between two checks.
