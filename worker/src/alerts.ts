@@ -19,7 +19,7 @@ type Message = "on" | Alert | "check" | "away" | "back";
 const TEXT: Record<Message, readonly [en: string, uk: string]> = {
   on: ["Alerts are on. A message comes only when something needs you.", "Сповіщення ввімкнено. Повідомлення приходить, лише коли потрібні ви."],
   login: ["The Xiaomi login has expired. Sign in again on your computer with a new QR code.", "Вхід у Xiaomi закінчився. Увійдіть на комп'ютері ще раз за новим QR-кодом."],
-  dry: ["A scheduled clean did not start, and neither did the dry clean instead of it. The history in the panel says why.", "Прибирання за розкладом не почалося, і сухе замість нього теж. Причина є в історії в панелі."],
+  dry: ["A scheduled clean did not start, and the dry clean instead of it came to nothing. The history in the panel says why.", "Прибирання за розкладом не почалося, а із сухим замість нього нічого не вийшло. Причина є в історії в панелі."],
   moving: ["An automatic clean was stopped just as it was starting, so the robot may still set off. If it cleans, press Stop again.", "Автоматичне прибирання зупинили саме тоді, коли воно починалося, тож робот ще може поїхати. Якщо він прибирає, натисніть «Стоп» ще раз."],
   schedule: ["The schedule in the robot has changed. Check the times in the panel and press Save: until then no dry clean starts by itself.", "Розклад у самому роботі змінився. Перевірте час у панелі й натисніть «Зберегти»: доти сухе прибирання саме не запуститься."],
   check: ["The automatic check does not work: the same error came twice in a row. The history in the panel names it.", "Автоматична перевірка не працює: та сама помилка двічі поспіль. Вона є в історії в панелі."],

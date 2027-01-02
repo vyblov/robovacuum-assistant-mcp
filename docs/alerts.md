@@ -6,7 +6,7 @@ The program can send a short message to your phone when something needs you. Thi
 |---|---|
 | Alerts are on | The address works. It comes once, at the first check after you set or changed the address. |
 | The Xiaomi login has expired | Sign in again with a new QR code: [what to run](../README.md#set-up). |
-| A scheduled clean did not start, and neither did the dry clean instead of it | Every try failed, there was no other chance after a try that failed, or the robot took the command and never moved. |
+| A scheduled clean did not start, and the dry clean instead of it came to nothing | Every try failed, there was no other chance after a try that failed, or the robot took the command and then did not move or reported an error. |
 | An automatic clean was stopped just as it was starting | The start had gone out already, so the robot may still set off. Look at it. |
 | The schedule in the robot has changed | No dry clean starts by itself until you check the times in the panel and press Save. |
 | The automatic check does not work | The same error came in two checks in a row. |

@@ -40,7 +40,7 @@ function at(afterMs: number, fn: () => unknown) {
 }
 
 describe("after stop, pause and dock the program looks whether the robot obeys", () => {
-  for (const [c, status] of [["stop", 2], ["dock", 6], ["pause", 5]] as const) {
+  for (const [c, status] of [["stop", 1], ["dock", 6], ["pause", 5]] as const) {
     it(`${c}: obeyed, and said at the first look`, async () => {
       robot.status = 16;
       const r = await command(c);
@@ -71,8 +71,8 @@ describe("after stop, pause and dock the program looks whether the robot obeys",
     robot.action = async (...a) => (sentMs.push(clock.t - T0), action(...a));
     const r = await command();
     expect(sentMs).toEqual([0, 10_000]);
-    expect(r).toMatchObject({ ok: true, obeyed: true, status: 2, detail: 'The command "stop the clean" was accepted. The robot was still cleaning, so the program sent "stop the clean" once more, and the robot is not moving (now: charging).' });
-    expect(await events()).toEqual([{ kind: "stop_repeated", message: 'The robot was still cleaning after the command "stop the clean", so the program sent it once more. Now: charging.' }]);
+    expect(r).toMatchObject({ ok: true, obeyed: true, status: 1, detail: 'The command "stop the clean" was accepted. The robot was still cleaning, so the program sent "stop the clean" once more, and the robot is not moving (now: idle).' });
+    expect(await events()).toEqual([{ kind: "stop_repeated", message: 'The robot was still cleaning after the command "stop the clean", so the program sent it once more. Now: idle.' }]);
   });
 
   it("a robot that still shows its old status at 5 seconds, and the new one at 10: nothing is sent twice", async () => {
@@ -181,7 +181,7 @@ describe("after stop, pause and dock the program looks whether the robot obeys",
         expect(sentMs).toEqual([0, 10_000, 15_000]);
         expect(r.detail.includes("sent \"stop the clean\"")).toBe(failures === 1);
         expect(await events()).toHaveLength(failures === 1 ? 1 : 0);
-        expect(robot.status).toBe(failures === 1 ? 2 : 4);
+        expect(robot.status).toBe(failures === 1 ? 1 : 4);
       }
     });
   }
@@ -191,7 +191,7 @@ describe("after stop, pause and dock the program looks whether the robot obeys",
     robot.haltLag = 1;
     const db = hookedDb(async (ask) => (clock.t === T0 + 5000 ? Promise.reject(new Error("D1_ERROR")) : ask()));
     const r = await runCommand(db, mcpDeps(robot, clock), "stop");
-    expect(r).toMatchObject({ ok: true, obeyed: true, status: 2 });
+    expect(r).toMatchObject({ ok: true, obeyed: true, status: 1 });
     expect(r.newer).toBeUndefined();
   });
 
@@ -258,8 +258,8 @@ describe("a start was on its way when the stop came", () => {
     await putSetting(env.DB, "start_in_progress", { id: "cut off", untilMs: T0 + 85_000 }, T0);
     const r = await command("stop", { sleep: at(8000, () => (robot.status = 4)) });
     expect(stops()).toHaveLength(2);
-    expect(robot.status).toBe(2);
-    expect(r).toMatchObject({ ok: true, obeyed: true, status: 2 });
+    expect(robot.status).toBe(1);
+    expect(r).toMatchObject({ ok: true, obeyed: true, status: 1 });
     expect(r.detail).toContain('The robot was still cleaning, so the program sent "stop the clean" once more');
   });
 
@@ -304,7 +304,7 @@ describe("something newer comes while the program looks", () => {
     const r = await command("stop", { sleep: at(3000, async () => (second = await start({ mode: "wet" }))) });
     expect(second!.result).toBe("busy");
     expect(stops()).toHaveLength(2);
-    expect(r).toMatchObject({ ok: true, obeyed: true, status: 2 });
+    expect(r).toMatchObject({ ok: true, obeyed: true, status: 1 });
   });
 
   for (const [what, go, says] of [
@@ -323,7 +323,7 @@ describe("something newer comes while the program looks", () => {
       const r = await command();
       expect(said).toContain(says);
       expect(robot.log).toEqual([SENT.stop, SENT.stop]);
-      expect(r).toMatchObject({ ok: true, obeyed: true, status: 2 }); // the refused one does not end the look either
+      expect(r).toMatchObject({ ok: true, obeyed: true, status: 1 }); // the refused one does not end the look either
       expect(await command("resume")).toMatchObject({ ok: true });
       expect(robot.status).toBe(16);
     });

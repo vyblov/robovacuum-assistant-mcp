@@ -183,7 +183,8 @@ export class FakeRobot implements MiotClient {
       return { code: typeof answer === "number" ? answer : 0 };
     }
     if (["2.2", "2.3", "2.7", "2.31"].includes(k)) this.pending = null; // stopped before it set off
-    const halted = { "2.2": 2, "2.3": 6, "2.7": 5 }[k];
+    // Stopped in a room the real one is idle (1), on its dock it goes on charging.
+    const halted = { "2.2": [3, 4, 5, 6, 16, 17, 19, 20].includes(this.status) ? 1 : 2, "2.3": 6, "2.7": 5 }[k];
     if (halted !== undefined && this.haltLag > 0) {
       this.pending = { steps: [{ status: halted }], polls: this.haltLag + 1 };
       return { code: typeof answer === "number" ? answer : 0 };
@@ -199,9 +200,7 @@ export class FakeRobot implements MiotClient {
       if (!this.roomsNeedTagged || tagged) {
         this.startLater(STATUS_FOR_MODE[this.mode]!, ids);
       }
-    } else if (k === "2.2") this.status = 2;
-    else if (k === "2.3") this.status = 6;
-    else if (k === "2.7") this.status = 5;
+    } else if (halted !== undefined) this.status = halted;
     else if (k === "2.8") this.status = STATUS_FOR_MODE[this.mode]!;
     else if (k === "2.19") this.status = 7;
     else if (k === "2.20") this.status = 14;

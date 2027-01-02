@@ -275,7 +275,8 @@ async function waitForStart(client: MiotClient, baseline: Baseline, t: Timing, u
     if (await stopCame(t)) return { ...last, stopped: true };
     // One failed poll says nothing about the robot: keep waiting.
     const r = await client.getProps(props).catch(() => null);
-    if (r) last = judgeLook(lookOf(r), last, baseline);
+    // But then the look before it is too old to tell that a second command disturbs nothing.
+    last = r ? judgeLook(lookOf(r), last, baseline) : { ...last, free: false };
     if (last.progress === "running" || last.progress === "set_off" || last.faults.length || t.now() >= untilMs) return last;
   }
 }
@@ -555,7 +556,8 @@ function endOf({ answer, check, off }: Watched, req: StartRequest): End {
   if (progress === "running") return { outcome: "started", wrongMode, detail: wrong ? `The robot started, but ${wrong}` : `The robot started: ${now}.` };
   if (faults.length) {
     const water = faults.some((f) => DEFAULT_WATER_CODES.includes(f)) ? " Refill the water tank and try again." : "";
-    return failed(`The robot did not start: ${faults.map(faultText).join(", ")} (now: ${now}).${water}`);
+    // After "set_off" it may have driven, or only washed the mop on the dock: a short last job looks the same.
+    return failed(`${progress === "set_off" ? "The start ended with an error" : "The robot did not start"}: ${faults.map(faultText).join(", ")} (now: ${now}).${water}`);
   }
   if (progress === "set_off") {
     return { outcome: "accepted", detail: `The robot set off, but it is no longer cleaning (now: ${now}): it looks like somebody stopped it. The command was not sent again.` };

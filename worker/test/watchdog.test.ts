@@ -1260,6 +1260,35 @@ describe("watchdog", () => {
     expect(await kinds()).toContain("mode_restored");
   });
 
+  it("nor while a mop clean waits on the floor because the robot's own tank ran dry", async () => {
+    await callTool("start_cleaning", { mode: "mop_only" }, mcpDeps(robot, clock));
+    clock.advance(5 * MIN);
+    await tick(); // seen mopping
+    clock.advance(5 * MIN);
+    robot.status = 15;
+    robot.faults = [210024];
+    await ticksUntil(robot, clock, clock.t + 30 * MIN);
+    expect(robot.mode).toBe(2);
+    robot.faults = [210024, 210030]; // back on the dock, which has no water either
+    await tick();
+    expect(robot.mode).toBe(3);
+  });
+
+  it("nor when it left the dock and got stuck between two checks", async () => {
+    robot.mode = 1;
+    robot.startSteps = [{ status: 7 }];
+    await callTool("start_cleaning", { mode: "wet" }, mcpDeps(robot, clock));
+    clock.advance(4 * MIN);
+    await tick(); // still washing the mop on the dock
+    clock.advance(5 * MIN);
+    robot.area = 20; // it has driven a little since
+    robot.cleanS = 9;
+    robot.status = 15;
+    robot.faults = [210009];
+    await ticksUntil(robot, clock, clock.t + 30 * MIN);
+    expect(robot.mode).toBe(3);
+  });
+
   it("after a manual dry clean that no tick saw, waits 15 minutes before putting the mode back", async () => {
     const t0 = clock.t;
     const { data } = await callTool("start_cleaning", { mode: "dry" }, mcpDeps(robot, clock));

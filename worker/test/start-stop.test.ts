@@ -296,6 +296,15 @@ describe("a stop while a start is being checked", () => {
     expect(await stopAtEveryMoment(missed, (db, client) => runTick(db, tickDeps(client, clock)))).toBeGreaterThan(8);
   }, 30_000);
 
+  it("just after a try of the automatic dry clean failed: the history does not say that the automation was turned off", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10 + 5 * MIN);
+    robot.throwOnce.add("setProps");
+    await runTick(dbWith("UPDATE slots SET outcome = ?, detail = ?, tries", () => command()), tickDeps(robot, clock));
+    const line = (await events()).find((e) => e.kind === "auto_dry_failed")!.message;
+    expect(line).toContain("The program will not try again: stopped by a command.");
+  });
+
   it("then an error of the cloud: the automatic dry clean is not tried again because of it", async () => {
     await schedule();
     await ticksUntil(robot, clock, AT_10 + 5 * MIN);
@@ -393,7 +402,19 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
     robot.startSteps = [{ status: 6, faults: [210009] }];
     const r = await start({ mode: "wet" });
     expect(r).toMatchObject({ result: "failed", stoppedByHand: false });
-    expect(r.detail).toContain("The robot did not start: could not get back to the dock");
+    expect(r.detail).toBe("The start ended with an error: could not get back to the dock (210009) (now: going to the dock).");
+  });
+
+  it("nor is one that only washed the mop on the dock and then refused said to have set off", async () => {
+    robot.startSteps = [{ status: 7 }, { status: 5, faults: [210030] }];
+    const action = robot.action.bind(robot);
+    robot.action = async (...a) => {
+      [robot.area, robot.cleanS] = [0, 40]; // the last job is the refused one now, and it has a duration
+      return action(...a);
+    };
+    const r = await start({ mode: "wet" });
+    expect(r.result).toBe("failed");
+    expect(r.detail).toBe("The start ended with an error: little or no water in the clean water tank (210030) (now: paused). Refill the water tank and try again.");
   });
 
   it("just after it set off: that start is over, whatever the robot shows later", async () => {
@@ -471,6 +492,18 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
       expect(starts()).toHaveLength(1);
     });
   }
+
+  it("only the first look after the start command reads: it is too old for a second one", async () => {
+    robot.wakeAfterPolls = NEVER;
+    const getProps = robot.getProps.bind(robot);
+    const since = clock.t;
+    robot.getProps = async (props) => {
+      if (clock.t - since > 5000) throw new Error("Xiaomi cloud did not answer in 15 s");
+      return getProps(props);
+    };
+    await start({ mode: "dry" });
+    expect(starts()).toHaveLength(1);
+  });
 
   it("the dock begins the wet clean of the robot's own schedule just after a dry start: no second command", async () => {
     robot.wakeAfterPolls = NEVER;
@@ -733,7 +766,7 @@ describe("a stop that overtakes the start command", () => {
     expect((await start({ mode: "wet" })).result).toBe("cancelled");
     expect(second!.result).toBe("busy");
     expect(robot.log).toEqual(["action 2.2 []", "action 2.1 []", "action 2.2 []"]);
-    expect(robot.status).toBe(2);
+    expect(robot.status).toBe(1);
   });
 
   it("nothing is sent again after a newer start of the owner that went out", async () => {
@@ -1491,6 +1524,38 @@ describe("one start at a time", () => {
     expect(await pendingStart()).toMatchObject({ req: { mode: 1 }, requestedMs: clock.t });
   });
 
+  it("a start that is refused because the dock is busy with the first one: that one is still followed up", async () => {
+    robot.startSteps = [{ status: 7 }]; // washes the mop first
+    expect(await start({ mode: "wet" })).toMatchObject({ result: "accepted" });
+    const waits = await pendingStart();
+    expect(await start({ mode: "wet" })).toMatchObject({ result: "busy" });
+    expect(await pendingStart()).toEqual(waits);
+    robot.status = 9; // the washing is over, and the robot never sets off
+    clock.advance(5 * MIN);
+    await tick();
+    expect(await kinds()).toContain("start_unclear");
+  });
+
+  it("the same for the automatic dry clean", async () => {
+    await schedule();
+    robot.ignoreStarts = 2;
+    await ticksUntil(robot, clock, AT_10 + 10 * MIN);
+    robot.status = 5; // the start left it paused, without moving
+    expect(await start({ mode: "dry" })).toMatchObject({ result: "busy" });
+    await tick();
+    expect(robot.status).toBe(4);
+  });
+
+  it("the refusal says so when the program may still send the first one again: it may be another clean than the one asked for now", async () => {
+    robot.ignoreStarts = 2;
+    await start({ mode: "wet" });
+    robot.status = 5;
+    expect((await start({ mode: "dry" })).detail).toBe('The robot is already busy: paused. Stop it first or wait until it finishes. The program may still send the start before this one again (vacuum and mop, the whole home): say "stop" if you do not want that.');
+    await command("dock");
+    robot.status = 5;
+    expect((await start({ mode: "dry" })).detail).toBe("The robot is already busy: paused. Stop it first or wait until it finishes.");
+  });
+
   it("two starts at once: only the first is sent, the second says why", async () => {
     robot.wakeAfterPolls = 3;
     let second: Awaited<ReturnType<typeof start>> | undefined;
@@ -1737,6 +1802,35 @@ describe("one start at a time", () => {
     clock.advance(5 * MIN);
     await ticksUntil(robot, clock, AT_10 + 60 * MIN);
     expect(starts()).toEqual([]);
+  });
+
+  for (const [what, change] of [["quiet hours have begun", () => (robot.dnd = true)], ["the schedule in the robot itself has changed", () => (robot.schedule = '{"id":[1],"on":[1],"week":[127],"time":[2561]}')]] as const) {
+    it(`the automatic dry clean is not repeated once ${what}, a start of the owner is`, async () => {
+      for (const own of [false, true]) {
+        await resetDb();
+        [robot, clock] = [new FakeRobot(), new Clock(AT_10 - 30 * MIN)];
+        await schedule();
+        await ticksUntil(robot, clock, AT_10 + (own ? 0 : 5) * MIN);
+        robot.ignoreStarts = 2;
+        if (own) await start({ mode: "dry" });
+        else await tick();
+        const sent = starts().length;
+        change();
+        clock.advance(5 * MIN);
+        await tick();
+        expect(starts().length > sent).toBe(own);
+        if (!own) expect((await events()).at(-1)).toEqual({ kind: "start_failed", message: `The robot did not start (dry clean instead of the clean at 10:00), and ${what} since then. It was not started again.` });
+      }
+    });
+  }
+
+  it("the automatic dry clean is repeated in quiet hours that were on at the scheduled time already, as it was started in them", async () => {
+    robot.dnd = true;
+    await schedule();
+    robot.ignoreStarts = 2;
+    await ticksUntil(robot, clock, AT_10 + 20 * MIN);
+    expect(starts()).toHaveLength(3);
+    expect(robot.status).toBe(4);
   });
 
   it("a room clean is not repeated after the map was rebuilt", async () => {

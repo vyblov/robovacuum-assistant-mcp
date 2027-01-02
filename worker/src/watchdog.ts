@@ -10,7 +10,7 @@
 // robot sat on the dock the whole time since the scheduled time.
 import { forModel, isUnfamiliar, SLEEPING } from "./models.ts";
 import { damagedLogin, itemOk, type MiotClient } from "./session.ts";
-import { type AutoDryConfig, dueSlots, getConfig, type Slot } from "./schedule.ts";
+import { type AutoDryConfig, dueSlots, getConfig, type Slot, unconfirmedChangeMs } from "./schedule.ts";
 import { ASKS_HISTORY, AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSigns, slotSigns } from "./slot.ts";
 import {
   addEvent,
@@ -195,6 +195,8 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
     if (earlier && res.status !== null) await putClaimed(db, id, "pending_start", { ...earlier, unclear: true }, now);
     return;
   }
+  // Nothing was sent, because the robot or the dock is busy, maybe with the start before this one: that stays under watch.
+  if (res.outcome === "busy" && !retry) return;
   const p: PendingStart = {
     req,
     requestedMs: now,
@@ -209,6 +211,12 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
     ...(res.homeward ? { homeward: true } : {}),
   };
   await putClaimed(db, id, "pending_start", res.outcome === "accepted" ? p : null, now);
+}
+
+/** For the answer to a start that was refused as busy: the start before it may be another clean than the one asked for now. */
+async function mayRepeat(db: D1Database): Promise<string> {
+  const p = await getSetting(db, "pending_start");
+  return !p || p.ran || p.reacted || p.unclear ? "" : ` The program may still send the start before this one again (${p.label}): say "stop" if you do not want that.`;
 }
 
 /** A stop came right after the last look: what that look saw is no result any more. */
@@ -266,7 +274,9 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
       return res;
     }
     await twice(() => afterStart(db, id, res, what, t.now(), retry));
-    return (await twice(cancelled).catch(() => null)) === "stopped" ? asCancelled(res) : res; // saved by now: an error here changes nothing
+    // Saved by now: an error here changes nothing.
+    if ((await twice(cancelled).catch(() => null)) === "stopped") return asCancelled(res);
+    return res.outcome === "busy" ? { ...res, detail: res.detail + (await mayRepeat(db).catch(() => "")) } : res;
   } catch (e) {
     // Only saving it failed. An error would read as if nothing had been sent, and the automation would send it again. That is right
     // only for its own first start on which the robot did nothing: no saved start follows that one up, and the next check looks
@@ -348,6 +358,12 @@ async function noteSchedule(db: D1Database, now: number, s: RobotState, cfg: Aut
 
 // ---- unfinished work ----
 
+/** What speaks against the automation's own start now, though it did not at the first try (RULES in slot.ts). The rest of those rules handlePendingStart checks itself. */
+async function newObstacle(db: D1Database, s: RobotState, cfg: AutoDryConfig, slotMs: number): Promise<string | null> {
+  if (s.dndActive === true && (await lastObservationBefore(db, slotMs + 1, []))?.dnd !== true) return "quiet hours have begun";
+  return (await unconfirmedChangeMs(db, cfg)) === null ? null : "the schedule in the robot itself has changed";
+}
+
 /** Returns true when it sent a command (the tick then stops: its robot state is out of date). */
 async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotState, cfg: AutoDryConfig, deps: TickDeps): Promise<boolean> {
   const p = await getSetting(db, "pending_start");
@@ -410,31 +426,38 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
     await end("start_failed", `The robot did not start (${p.label}), and the map has changed since then: the same room numbers may mean other rooms. It was not started again.`);
     return false;
   }
+  const against = p.slotMs === undefined ? null : await newObstacle(db, s, cfg, p.slotMs);
+  if (against) {
+    await end("start_failed", `The robot did not start (${p.label}), and ${against} since then. It was not started again.`, never);
+    return false;
+  }
   const res = await startAndRemember(db, client, async () => p, { ...timing(deps), allowPaused: pausedNeverMoved }, { ...p, attempts: p.attempts + 1 });
   if (res.outcome === "cancelled") await addEvent(db, deps.now(), "start_cancelled", `The command was being repeated (${p.label}). ${res.detail}`, { steps: res.steps, alert: res.sent ? recalled : undefined });
   else if (res.outcome === "started") await addEvent(db, deps.now(), "start_confirmed", `The command was repeated (${p.label}), and the robot started.`, { steps: res.steps });
   else if (stoppedByHand(res)) await addEvent(db, deps.now(), "start_stopped", `The command was repeated (${p.label}). ${res.detail}`, { steps: res.steps });
   else if (!res.sent && (res.status === null || isUnfamiliar(res.status))) return true; // still under watch (afterStart), the next tick goes on
   else if (res.outcome === "failed" || res.outcome === "busy") {
-    await addEvent(db, deps.now(), "start_failed", `The repeated command did not go through (${p.label}): ${res.detail}`, { steps: res.steps, alert: never });
+    await addEvent(db, deps.now(), "start_failed", `The repeated start came to nothing (${p.label}): ${res.detail}`, { steps: res.steps, alert: never });
   }
   return true;
 }
 
+/** The robot's own tank: it also runs dry in the middle of a room. What the dock lacks, the robot learns on the dock. */
+const OWN_TANK_EMPTY = 210024;
+
 /**
- * Error 15 can mean stuck on the floor mid-job. It counts as "at the dock" only when the live error
- * is "no water" alone, or the last status before the error (since `sinceMs`) was on the dock.
+ * Error 15 can mean stuck on the floor mid-job. It counts as "at the dock" only when nothing but the dock's water is
+ * missing, or when the history puts the robot there and the last-job mark does not show that it has left since.
  */
-async function errorAtDock(db: D1Database, s: RobotState, waterCodes: number[], sinceMs: number): Promise<boolean> {
-  if (!s.faultsFromLatched && s.faults.length > 0 && s.faults.every((f) => waterCodes.includes(f))) return true;
-  const before = (await observationsSince(db, sinceMs)).reverse().find((o) => o.status !== null && o.status !== 15);
-  return !!before && isIn(before.status, AT_DOCK);
+async function errorAtDock(db: D1Database, s: RobotState, waterCodes: number[], now: number): Promise<boolean> {
+  if (!s.faultsFromLatched && s.faults.some((f) => f !== OWN_TANK_EMPTY) && s.faults.every((f) => waterCodes.includes(f))) return true;
+  return lastPlaceIsDock(db, now, { area: s.areaM2, timeS: s.cleaningS });
 }
 
 /** Is the clean that changed the settings over, so that they may go back? A robot stuck in error on the floor may still go on after the owner frees it. */
-async function mayPutBack(db: D1Database, s: RobotState, cfg: AutoDryConfig, r: PendingRestore): Promise<boolean> {
+async function mayPutBack(db: D1Database, s: RobotState, cfg: AutoDryConfig, now: number): Promise<boolean> {
   if (isIn(s.status, ACTIVE) || s.status === null || isUnfamiliar(s.status)) return false;
-  return s.status !== 15 || errorAtDock(db, s, cfg.waterCodes, r.sinceMs);
+  return s.status !== 15 || errorAtDock(db, s, cfg.waterCodes, now);
 }
 
 /** `r`: the row as this tick read it; it is read again once the claim holds, and so is the robot. */
@@ -442,7 +465,7 @@ async function handlePendingRestore(db: D1Database, client: MiotClient, s: Robot
   if (!r) return;
   const now = deps.now();
   if (now - r.sinceMs < 3 * 60_000) return;
-  if (!(await mayPutBack(db, s, cfg, r))) return;
+  if (!(await mayPutBack(db, s, cfg, now))) return;
   const cleaned = await sawStatusSince(db, r.sinceMs, CLEANING);
   if (!cleaned && now - r.sinceMs < 15 * 60_000) return;
   // The same claim as for a start: one that begins now would read a setting just before it is put back.
@@ -454,7 +477,7 @@ async function handlePendingRestore(db: D1Database, client: MiotClient, s: Robot
     // One in the same mode changes nothing in the row, and one from Mi Home or the button never does. A look that fails is no
     // error of the check: the row stays for the next one.
     const fresh = await readState(client).catch(() => null);
-    if (fresh && (await mayPutBack(db, fresh, cfg, r))) await putBack(db, client, fresh, r, id, deps);
+    if (fresh && (await mayPutBack(db, fresh, cfg, now))) await putBack(db, client, fresh, r, id, deps);
   } finally {
     await releaseStart(db, id);
   }
@@ -528,7 +551,7 @@ async function putBack(db: D1Database, client: MiotClient, s: RobotState, r: Pen
  * may be paused or stuck on the floor. A new duration alone counts too (it may only be a refused job
  * that washed the mop): the safe side. Null when no kept status tells the place.
  */
-async function placeBefore(db: D1Database, atMs: number, live: JobMark | null = null): Promise<"dock" | "away" | null> {
+export async function placeBefore(db: D1Database, atMs: number, live: JobMark | null = null): Promise<"dock" | "away" | null> {
   const o = await lastObservationBefore(db, atMs, PLACE_UNKNOWN);
   if (!o) return null;
   if (!isIn(o.status, AT_DOCK)) return "away";
@@ -588,7 +611,7 @@ async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg
   if (decision === "start") return startInstead(db, client, facts, signs, existing, deps);
   const { outcome, detail, kind, message, data } = closingOf(decision, facts);
   /** An earlier try did not go out, and there is no other one: the robot cannot go any more, or the checks were missing until it was too late. */
-  const gaveUp = facts.triedBefore && (decision === "not_on_dock" || decision === "quiet_hours" || decision === "not_watched");
+  const gaveUp = facts.triedBefore && ["not_on_dock", "quiet_hours", "not_watched", "unknown_state"].includes(decision);
   if (await decide(db, slot, existing, outcome, detail, facts.now)) await addEvent(db, facts.now, kind, message, gaveUp ? { ...data, alert: "dry" } : data);
   return false;
 }
@@ -604,14 +627,15 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
     const tries = (existing?.tries ?? 0) + 1;
     const more = tries < SLOT_MAX_TRIES && !signs.lastCheck;
     const reason = why.replace(/\.$/, "");
-    // Not "starting" any more: the automation was turned off meanwhile (endRetries), so there is no other try to promise.
+    // Not "starting" any more: a stop came meanwhile, or the automation was turned off. There is no other try to promise, and the row says why (endRetries).
     const later = more && (await moveSlot(db, { key: slot.key, tries }, "starting", "retry", reason, deps.now()));
+    const calledOff = more && !later ? (await getSlot(db, slot.key))?.detail : null;
     if (!more) await updateSlot(db, slot.key, "dry_error", reason, deps.now());
     await addEvent(
       db,
       deps.now(),
       "auto_dry_failed",
-      `The scheduled clean at ${slot.time} did not start, and the dry clean could not be started: ${reason}.${later ? " The program will try again in 5 minutes." : more ? " The program will not try again: the automation was turned off." : ""}`,
+      `The scheduled clean at ${slot.time} did not start, and the dry clean could not be started: ${reason}.${later ? " The program will try again in 5 minutes." : calledOff ? ` The program will not try again: ${calledOff}.` : ""}`,
       { steps, alert: more ? undefined : "dry" },
     );
   };

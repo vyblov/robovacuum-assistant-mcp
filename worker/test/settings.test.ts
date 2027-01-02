@@ -476,6 +476,21 @@ describe("mop commands of the dock", () => {
     expect(actions()).toEqual([]);
   });
 
+  it("are not sent to a robot that was stopped in the middle of a room: it is idle there too", async () => {
+    await tick(); // on the dock
+    await start({ mode: "dry" });
+    clock.advance(5 * MIN);
+    await tick(); // cleaning
+    await command("stop");
+    robot.log = [];
+    for (const c of ["wash_mop", "dry_mop", "empty_dust"]) {
+      const { data } = await command(c);
+      expect(data.ok, c).toBe(false);
+      expect(data.detail).toBe("The robot is idle, and the saved states do not show that it went back to the dock after its last clean. The command was not sent: send the robot to the dock first. If it is there already, use the Mi Home app.");
+    }
+    expect(actions()).toEqual([]);
+  });
+
   it("send nothing when the status does not read, and report a refusal", async () => {
     robot.failProps.add("2.2");
     expect((await command("dry_mop")).data.ok).toBe(false);

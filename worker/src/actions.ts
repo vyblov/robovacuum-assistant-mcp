@@ -23,7 +23,7 @@ import {
   type SimpleCommand,
   simpleCommand,
 } from "./vacuum.ts";
-import { changedSettings, lastPlaceIsDock, restoreText, startAndRemember } from "./watchdog.ts";
+import { changedSettings, placeBefore, restoreText, startAndRemember } from "./watchdog.ts";
 
 export type Deps = {
   client: MiotClient | null;
@@ -209,9 +209,9 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
     if (!halt) throw e;
     throw new Error(`${withDot(e.message)} The command "${COMMAND_TEXT[halt.command]}" was not sent: use the button on the robot or the Mi Home app.`, { cause: e });
   });
-  // In the no-water error the kept history tells whether the robot is on the dock.
-  const dockBefore = (live: JobMark) => lastPlaceIsDock(db, deps.now(), live);
-  if (command === "empty_dust") return emptyDust(client, dockBefore);
+  // In the no-water error, and when the robot is idle, the kept history tells whether it is on the dock.
+  const placeSeen = (live: JobMark) => placeBefore(db, deps.now(), live);
+  if (command === "empty_dust") return emptyDust(client, placeSeen);
   /** See noteStop. */
   let starting: boolean | null = false;
   const note = async () => {
@@ -240,7 +240,7 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
   try {
     // Stopping the pre-wash is a stop too, once the command really goes out. Noted before it, like the others:
     // the cloud may not answer although the robot obeys.
-    const sending = mop ? mopCommand(client, command as MopCommand, dockBefore, undefined, command === "stop_wash" ? note : undefined) : simpleCommand(client, command as SimpleCommand);
+    const sending = mop ? mopCommand(client, command as MopCommand, placeSeen, undefined, command === "stop_wash" ? note : undefined) : simpleCommand(client, command as SimpleCommand);
     if (command === "resume") {
       // A stop may overtake it on its way through the cloud, like a start. Without an answer it may have arrived all the same.
       const sent = await sending.catch(() => null);
