@@ -5,8 +5,9 @@
 // Nothing here asks the robot or the database, so every case can be tried without them.
 import { isUnfamiliar } from "./models.ts";
 import type { AutoDryConfig, Slot } from "./schedule.ts";
+import { type JobMark, markChanged } from "./start.ts";
 import type { Observation, SlotOutcome, StartInProgress } from "./store.ts";
-import { FLOOR, faultText, isIn, type JobMark, markChanged, type RobotState, statusText } from "./vacuum.ts";
+import { FLOOR, faultText, isIn, type RobotState, statusText } from "./vacuum.ts";
 
 const LOW_BATTERY = 20;
 /**

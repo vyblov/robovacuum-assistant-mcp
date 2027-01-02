@@ -7,8 +7,9 @@
 // A start or "resume" given since is never stopped by this second one: both delete the row "halt" that gives the right to repeat.
 import { isUnfamiliar, SLEEPING } from "./models.ts";
 import type { MiotClient } from "./session.ts";
+import { HOMEWARD, STATION_START, type Timing } from "./start.ts";
 import { addEvent, claimStart, getSetting, giveHaltBack, HALT_LOOK_MS, type Halt, type HaltCommand, releaseStart, takeHalt } from "./store.ts";
-import { COMMAND_TEXT, type CommandResult, DOCKED_IDLE, FLOOR, HOMEWARD, isIn, num, P, simpleCommand, STATION_START, statusText, type Timing, valueOf } from "./vacuum.ts";
+import { COMMAND_TEXT, type CommandResult, DOCKED_IDLE, FLOOR, isIn, num, P, simpleCommand, statusText, valueOf } from "./vacuum.ts";
 
 /** An X20 Max showed its new status at the first look, 8 to 10 s after the command (asked directly). What it shows before that is not known. */
 const AGAIN_AFTER_MS = 10_000;

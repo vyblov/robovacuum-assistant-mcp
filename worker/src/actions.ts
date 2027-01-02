@@ -5,6 +5,7 @@ import { listRooms, type Room, resolveRooms } from "./rooms.ts";
 import { type AutoDryConfig, getConfig, markAddedSlots, saveConfig } from "./schedule.ts";
 import { haltAfter, haltResult, seeHalt } from "./halt.ts";
 import { clientFromEnv, type MiotClient } from "./session.ts";
+import type { JobMark, StartRequest } from "./start.ts";
 import { addEvent, cancelSlotRetry, cancelStart, endHalt, getSetting, type Halt, startWaits } from "./store.ts";
 import { normalizeTime } from "./time.ts";
 import {
@@ -13,7 +14,6 @@ import {
   COMMAND_TEXT,
   type ConsumableId,
   emptyDust,
-  type JobMark,
   MODE_TEXT,
   MOP_COMMAND,
   type MopCommand,
@@ -22,7 +22,6 @@ import {
   resetConsumable,
   type SimpleCommand,
   simpleCommand,
-  type StartRequest,
 } from "./vacuum.ts";
 import { changedSettings, lastPlaceIsDock, type PendingRestore, restoreText, startAndRemember } from "./watchdog.ts";
 

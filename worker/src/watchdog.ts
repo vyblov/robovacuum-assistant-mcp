@@ -39,32 +39,25 @@ import {
   whyCancelled,
 } from "./store.ts";
 import { haltAfter } from "./halt.ts";
+import { CANCELLED_TEXT, type JobMark, markChanged, recalledText, startClean, type StartRequest, type StartResult, type Timing } from "./start.ts";
 import { homeZone, timeZoneText } from "./time.ts";
 import {
   ACTIVE,
-  CANCELLED_TEXT,
   CLEANING,
   DOCKED_IDLE,
   FLOOR,
   faultText,
   isIn,
-  type JobMark,
-  markChanged,
   type RobotState,
   readRooms,
   readSettings,
   readState,
-  recalledText,
   SETTING_KEYS,
   type SettingKey,
   type SettingValue,
   type SettingValues,
   settingText,
-  type StartRequest,
-  type StartResult,
-  startClean,
   statusText,
-  type Timing,
   writeSettings,
 } from "./vacuum.ts";
 
