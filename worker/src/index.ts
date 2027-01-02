@@ -5,9 +5,11 @@
 //   /authorize               consent page with the password field and the GitHub and Google buttons that are on
 //   /callback                GitHub's return; /callback/google is Google's (for the panel too: panel-session.ts)
 //   /token, /register and /.well-known/* are served by OAuthProvider
-//   cron every 5 minutes     watches the scheduled wet clean and starts a dry clean if it did not start
+//   cron every 5 minutes     watches the scheduled wet clean and starts a dry clean if it did not start; then tells the
+//                            owner's phone what needs the owner (alerts.ts), if an address for that is set
 import { env as workerEnv } from "cloudflare:workers";
 import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
+import { alertAddress, sendAlerts } from "./alerts.ts";
 import { handleAuthorize, handleCallback, handleGoogleCallback, isAllowed, registrationAllowed } from "./auth.ts";
 import { burstRefused, DAILY_CAP_TEXT, dailyCapReached, tooMany, untilTomorrowS } from "./limits.ts";
 import { mcpApiHandler } from "./mcp.ts";
@@ -15,6 +17,7 @@ import { APP_NAME } from "./name.ts";
 import { handlePanel, isPanelPath } from "./panel.ts";
 import { finishSignIn, isPanelSignIn } from "./panel-session.ts";
 import { clientFromEnv } from "./session.ts";
+import { deleteSetting } from "./store.ts";
 import { runTick, type TickReport } from "./watchdog.ts";
 
 const pages: ExportedHandler<Cloudflare.Env> = {
@@ -83,17 +86,27 @@ function oauth(origin: string): OAuthProvider<Cloudflare.Env> {
   return provider;
 }
 
-/** What the last check said went wrong, or nothing. Kept only while this copy of the Worker lives: a new one says it again. */
-let lastProblem = "";
+/** What went wrong the last time, or nothing. Kept only while this copy of the Worker lives: a new one says it again. */
+const lastProblem = { check: "", alerts: "" };
 
 /**
- * Says in the log that a check did not work, once per problem: on Cloudflare such a run counts as a success. Not an error
- * that is thrown, which would hide the words. The numbers in them do not count: "the next try is in about 7 min" is no news.
+ * Says in the log that something by the timer did not work, once per problem: on Cloudflare such a run counts as a success.
+ * Not an error that is thrown, which would hide the words. The numbers in them do not count: "the next try is in about 7 min" is no news.
  */
-function logProblem({ ok, error = "" }: TickReport): void {
-  const problem = ok ? "" : error.replace(/\d+/g, "0");
-  if (problem && problem !== lastProblem) console.error(`The check did not work: ${error}`);
-  lastProblem = problem;
+function logProblem(part: keyof typeof lastProblem, what: string, why: string | null): void {
+  const problem = (why ?? "").replace(/\d+/g, "0");
+  if (problem && problem !== lastProblem[part]) console.error(`${what}: ${why}`);
+  lastProblem[part] = problem;
+}
+
+/** Returns what keeps the messages from the owner's phone, or null. */
+async function alertOwner(env: Cloudflare.Env, report: TickReport): Promise<string | null> {
+  if (!env.ALERT_URL) {
+    await deleteSetting(env.DB, "alerts"); // what happens while there is no address is no news when it is set again
+    return null;
+  }
+  const to = alertAddress(env.ALERT_URL, env.RUNS_AT === "home");
+  return "problem" in to ? to.problem : sendAlerts(env.DB, to.url, env.ALERT_LANGUAGE, report, Date.now(), (input, init) => fetch(input, init));
 }
 
 /** One watchdog run with the real cloud client. */
@@ -127,6 +140,9 @@ export default {
     return oauth(url.origin).fetch(request, env, ctx);
   },
   async scheduled(_controller, env, _ctx) {
-    logProblem(await tick(env));
+    const report = await tick(env);
+    logProblem("check", "The check did not work", report.ok ? null : (report.error ?? "unknown"));
+    // The words of an error are left out here: nobody knows whether the address is in them.
+    logProblem("alerts", "No message to the phone", await alertOwner(env, report).catch(() => "an error in the program or its database"));
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

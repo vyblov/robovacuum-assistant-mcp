@@ -4,7 +4,7 @@ The same program and the same panel, on your own computer or server in the same 
 
 If you run the program in two places, for example here and on Cloudflare, leave the automatic dry clean on in only one of them.
 
-Install it [with Docker or Podman](#with-docker-or-podman) or [with Node.js only](#with-nodejs-only). Later: [update and removal](update.md) · [sign-in with GitHub or Google](sign-in.md) · [what Claude and ChatGPT can call](tools.md)
+Install it [with Docker or Podman](#with-docker-or-podman) or [with Node.js only](#with-nodejs-only). Later: [update and removal](update.md) · [messages to your phone](alerts.md) · [sign-in with GitHub or Google](sign-in.md) · [what Claude and ChatGPT can call](tools.md)
 
 ## With Docker or Podman
 

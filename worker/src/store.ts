@@ -1,4 +1,5 @@
 // D1 storage: settings (JSON by key), events, per-tick observations and decided schedule slots.
+import type { AlertState } from "./alerts.ts";
 import type { MapFile } from "./map.ts";
 import type { Aliases, MapAttempt, RoomCache } from "./rooms.ts";
 import type { AutoDryConfig } from "./schedule.ts";
@@ -24,6 +25,9 @@ export type Halt = { id: string | null; command: HaltCommand; starting: number; 
 /** So long the program looks at the robot after such a command. */
 export const HALT_LOOK_MS = 15_000;
 
+/** What a history line means for the owner, in its data: a message goes to the phone for it (alerts.ts has the words). */
+export type Alert = "login" | "dry" | "moving" | "schedule";
+
 /**
  * Everything in the table settings: the keys, and what each one holds. What changes alone has a key of its own, so one statement
  * can write it and nothing has to be read before. A row of an older version may lack fields that came later. The statements
@@ -48,6 +52,8 @@ export type Saved = {
   robot_schedule_read_ms: number;
   last_faults: number[];
   cloud_error: CloudErrorNote;
+  // What the owner's phone was told. The row is there only while ALERT_URL is set.
+  alerts: AlertState;
   // The rooms, the names that the owner gave them, and the file with the map.
   rooms: RoomCache;
   rooms_map_attempt: MapAttempt;
@@ -140,7 +146,7 @@ export async function deleteSetting(db: D1Database, key: keyof Saved): Promise<v
   await db.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
 }
 
-export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: unknown): Promise<void> {
+export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: Record<string, unknown> & { alert?: Alert }): Promise<void> {
   await db
     .prepare("INSERT INTO events (at_ms, kind, message, data) VALUES (?, ?, ?, ?)")
     .bind(now, kind, message, data === undefined ? null : JSON.stringify(data))

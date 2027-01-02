@@ -39,4 +39,4 @@ You need the robot in the Mi Home app, a Cloudflare account (the free plan is en
    The page that opens asks for the same password.
 9. Set the times of your wet cleans from Mi Home in the panel, or tell Claude, for example "my wet clean runs every day at 10:00".
 
-Later: [update and removal](update.md) · [sign-in with GitHub or Google](sign-in.md) · [what Claude and ChatGPT can call](tools.md)
+Later: [update and removal](update.md) · [messages to your phone](alerts.md) · [sign-in with GitHub or Google](sign-in.md) · [what Claude and ChatGPT can call](tools.md)

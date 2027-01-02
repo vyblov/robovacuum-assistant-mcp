@@ -24,6 +24,10 @@ declare global {
       GOOGLE_CLIENT_ID?: string;
       GOOGLE_CLIENT_SECRET?: string;
       ALLOWED_GOOGLE_EMAILS?: string;
+      /** Messages to the owner's phone, off unless it is set: a web address that takes plain text by POST (alerts.ts). A secret. */
+      ALERT_URL?: string;
+      /** "uk": these messages in Ukrainian. Anything else, or nothing: in English. */
+      ALERT_LANGUAGE?: string;
       OAUTH_PROVIDER: OAuthHelpers;
     }
   }

@@ -76,4 +76,6 @@
 	//   GOOGLE_CLIENT_ID      Google OAuth client (Web application) for "Sign in with Google";
 	//   GOOGLE_CLIENT_SECRET  Google sign-in is off unless all three are set
 	//   ALLOWED_GOOGLE_EMAILS comma-separated addresses allowed to sign in with Google (private: a secret, not a var)
+	//   ALERT_URL             optional, where messages to your phone go (docs/alerts.md): whoever knows it can read them
+	//   ALERT_LANGUAGE        optional, "uk" for messages in Ukrainian. No secret; set like one, it needs no change of this file
 }

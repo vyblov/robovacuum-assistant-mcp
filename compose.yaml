@@ -26,6 +26,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       ALLOWED_GOOGLE_EMAILS: ${ALLOWED_GOOGLE_EMAILS:-}
+      ALERT_URL: ${ALERT_URL:-}
+      ALERT_LANGUAGE: ${ALERT_LANGUAGE:-}
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:

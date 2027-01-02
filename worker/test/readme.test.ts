@@ -83,8 +83,9 @@ describe("the setup in the README and in docs/", () => {
     expect(dockerfile).toMatch(/\nENV WRANGLER_SEND_METRICS=false\nRUN npm run build\n/);
   });
 
-  it("names the settings of the other sign-ins as all three ways to run the program take them", () => {
-    const named = new Set([...page("sign-in").matchAll(/\b(?:ALLOWED|GITHUB|GOOGLE)_[A-Z_]+/g)].map(([n]) => n));
+  it("names the settings of the other sign-ins and of the alerts as all three ways to run the program take them", () => {
+    const names = (name: string, pattern: RegExp) => [...page(name).matchAll(pattern)].map(([n]) => n);
+    const named = new Set([...names("sign-in", /\b(?:ALLOWED|GITHUB|GOOGLE)_[A-Z_]+/g), ...names("alerts", /\bALERT_[A-Z_]+/g)]);
     const taken = /const PASSED_ON = \[([^\]]*)\]/.exec(serverRaw)![1]!.match(/[A-Z_]+/g)!;
     expect([...named].sort()).toEqual([...taken].sort());
     for (const name of named) {

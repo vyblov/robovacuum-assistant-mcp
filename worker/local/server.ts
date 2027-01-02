@@ -19,6 +19,7 @@
 //   PORT, HOST   8787 and 127.0.0.1 (only this computer)
 //   PUBLIC_URL   https://... if something with a certificate (a tunnel, a reverse proxy) leads here
 //   GITHUB_*, GOOGLE_*, ALLOWED_*   the optional ways to sign in, as in docs/sign-in.md
+//   ALERT_URL, ALERT_LANGUAGE       messages to your phone, as in docs/alerts.md
 import { existsSync, readdirSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -30,6 +31,7 @@ import { WAY_TEXT } from "../scripts/connection.ts";
 import { commandText, type ForServer, forServer, loginFile } from "../scripts/login-file.ts";
 import { makePassword } from "../scripts/make-password.ts";
 import { privateDir, writePrivate } from "../scripts/private-files.ts";
+import { alertAddress } from "../src/alerts.ts";
 import { type RobotCall, wayOf } from "../src/session.ts";
 import { answerCall, Robot, type Times } from "./robot.ts";
 
@@ -53,7 +55,7 @@ export type Settings = {
 type Env = Record<string, string | undefined>;
 export const dataDirFrom = (env: Env) => env.ROBOVACUUM_DATA || path.resolve(workerDir, "..", ".secrets");
 
-const PASSED_ON = ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "ALLOWED_GITHUB_ID", "ALLOWED_GITHUB_LOGIN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ALLOWED_GOOGLE_EMAILS"];
+const PASSED_ON = ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "ALLOWED_GITHUB_ID", "ALLOWED_GITHUB_LOGIN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "ALLOWED_GOOGLE_EMAILS", "ALERT_URL", "ALERT_LANGUAGE"];
 
 export function settingsFrom(env: Env): Settings {
   if (env.TIMEZONE === "") throw new Error("Set TIMEZONE to the time zone of your home, for example: -e TIMEZONE=Europe/Berlin");
@@ -73,6 +75,10 @@ export function settingsFrom(env: Env): Settings {
   if (env.PUBLIC_URL) {
     publicUrl = URL.canParse(env.PUBLIC_URL) ? new URL(env.PUBLIC_URL) : null;
     if (publicUrl?.protocol !== "https:" || publicUrl.pathname !== "/") throw new Error(`PUBLIC_URL must look like https://vacuum.example.com, not "${env.PUBLIC_URL}".`);
+  }
+  if (env.ALERT_URL) {
+    const to = alertAddress(env.ALERT_URL, true);
+    if ("problem" in to) throw new Error(`${to.problem}.`); // without the address: it is a secret, and this may stand in a log
   }
   const vars: Record<string, string> = { ALLOWED_GITHUB_ID: "0", ALLOWED_GITHUB_LOGIN: "" };
   for (const k of PASSED_ON) if (env[k]) vars[k] = env[k];

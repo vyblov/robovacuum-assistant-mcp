@@ -11,3 +11,6 @@ GITHUB_CLIENT_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 ALLOWED_GOOGLE_EMAILS=
+# Messages to your phone (optional), docs/alerts.md. Off unless ALERT_URL is set; ALERT_LANGUAGE=uk for Ukrainian.
+ALERT_URL=
+ALERT_LANGUAGE=

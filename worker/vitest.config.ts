@@ -24,8 +24,9 @@ export default defineConfig(async () => {
             GOOGLE_CLIENT_ID: "test-google-client.apps.googleusercontent.com",
             GOOGLE_CLIENT_SECRET: "test-google-secret",
             ALLOWED_GOOGLE_EMAILS: " Friend@Example.com , ,second@example.org",
-            // The plugin loads worker/.dev.vars (or .env) like `wrangler dev`: never the real Xiaomi session.
+            // The plugin loads worker/.dev.vars (or .env) like `wrangler dev`: never the real Xiaomi session, nor the owner's phone.
             XIAOMI_SESSION: "",
+            ALERT_URL: "",
           },
         },
       }),

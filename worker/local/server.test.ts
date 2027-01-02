@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
-import { connect } from "node:net";
+import { createServer, request } from "node:http";
+import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -264,6 +264,10 @@ test("refuses settings that make no sense", () => {
   for (const TIMEZONE of ["Mars/Base", ""]) assert.throws(() => settingsFrom({ TIMEZONE }), /TIMEZONE/);
   assert.throws(() => settingsFrom({ PORT: "abc" }), /PORT/);
   for (const u of ["http://vacuum.example", "vacuum.example", "https://vacuum.example/panel"]) assert.throws(() => settingsFrom({ PUBLIC_URL: u }), /PUBLIC_URL/, u);
+  // The address of the messages to the phone is a secret: what is wrong with it is said without it.
+  for (const u of ["http://ntfy.example/secret-topic", "secret-topic", "https://me:secret@ntfy.example/t"]) {
+    assert.throws(() => settingsFrom({ ALERT_URL: u }), (e: Error) => /^ALERT_URL has to be/.test(e.message) && !/secret|ntfy/.test(e.message), u);
+  }
 });
 
 const until = async (what: () => boolean) => {
@@ -329,6 +333,35 @@ test("takes over a login with the direct way while it runs, and controls the rob
     await fake.close();
   }
   assert.ok(!lines.join("\n").includes(TOKEN));
+});
+
+test("sends its messages to the phone to ALERT_URL, here also over http in the same network", async () => {
+  const got: string[] = [];
+  let status = 503;
+  const phone = createServer((req, res) => {
+    let text = "";
+    req.setEncoding("utf8").on("data", (d) => (text += d)).on("end", () => (got.push(`${req.method} ${req.url} ${text}`), res.writeHead(status, { Location: "/elsewhere" }).end()));
+  });
+  await new Promise<void>((ok) => phone.listen(0, "127.0.0.1", ok));
+  await app.stop();
+  const ALERT_URL = `http://127.0.0.1:${(phone.address() as AddressInfo).port}/secret-topic`;
+  app = await start({ ...settings, vars: settingsFrom({ TIMEZONE: "Europe/Kyiv", ROBOVACUUM_DATA: dataDir, ALERT_URL }).vars }, (l) => lines.push(l));
+  try {
+    for (status of [503, 302, 200]) {
+      const before = got.length;
+      await app.check();
+      assert.ok(got.length > before, String(status));
+    }
+    const all = got.length;
+    await app.check();
+    assert.equal(got.length, all); // it got through, so it is not sent again
+    assert.deepEqual([...new Set(got)], ["POST /secret-topic Alerts are on. A message comes only when something needs you."]);
+    assert.ok(!lines.join("\n").includes("secret-topic"));
+  } finally {
+    phone.close();
+    await app.stop();
+    app = await start(settings, (l) => lines.push(l));
+  }
 });
 
 test("a start that fails ends, and does not keep the process alive", async () => {
