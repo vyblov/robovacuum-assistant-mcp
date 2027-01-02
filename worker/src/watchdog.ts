@@ -15,9 +15,11 @@ import { ASKS_HISTORY, AT_DOCK, closingOf, faultSince, jobEvidence, judge, markO
 import {
   addEvent,
   addObservation,
+  type Alert,
   claimStart,
   decideSlot,
   deleteSetting,
+  endSetting,
   getSetting,
   getSettings,
   getSlot,
@@ -297,8 +299,7 @@ async function noteError(db: D1Database, now: number, message: string): Promise<
 
 async function clearError(db: D1Database, now: number, prev: CloudErrorNote | undefined): Promise<void> {
   if (!prev) return;
-  await deleteSetting(db, "cloud_error");
-  await addEvent(db, now, "cloud_ok", "The connection to the robot is back.");
+  await endSetting(db, "cloud_error", now, "cloud_ok", "The connection to the robot is back.");
 }
 
 async function noteFaults(db: D1Database, now: number, s: RobotState, prev: number[] = []): Promise<void> {
@@ -351,10 +352,10 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   const now = deps.now();
   /** The owner got an answer about a start of their own, and none about one of the automation. */
   const [never, recalled] = p.slotMs === undefined ? [] : (["dry", "moving"] as const);
+  const end = (kind: string, message: string, alert?: Alert) => endSetting(db, "pending_start", now, kind, message, alert && { alert });
   if (isIn(s.status, FLOOR)) {
-    await deleteSetting(db, "pending_start");
     const what = p.ran ? `The start that looked stopped (${p.label}) went on after all, or this is another clean` : `The robot did start after all (${p.label})`;
-    await addEvent(db, now, "start_confirmed", `${what}: ${statusText(s.status)}.`);
+    await end("start_confirmed", `${what}: ${statusText(s.status)}.`);
     return false;
   }
   const observations = await observationsSince(db, p.requestedMs);
@@ -362,14 +363,12 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   // For a start sent on the way home the rest of that way and the washing after it prove nothing: only a new last job does.
   if (!p.ran && jobEvidence(p.homeward ? [] : observations, p.requestedMs, p.mark, s, fault)) {
     // It ran (and maybe finished) between two ticks, or someone else took over: do not send it again.
-    await deleteSetting(db, "pending_start");
-    await addEvent(db, now, "start_confirmed", `It looks like the robot began the job (${p.label}); there is no need to repeat the command.`);
+    await end("start_confirmed", `It looks like the robot began the job (${p.label}); there is no need to repeat the command.`);
     return false;
   }
   // Off now, or off and on again since: turning it on does not bring back a start for an earlier slot.
   if (!p.ran && p.slotMs !== undefined && (!cfg.enabled || p.slotMs < cfg.turnedOnMs)) {
-    await deleteSetting(db, "pending_start");
-    await addEvent(db, now, "start_cancelled", `The automation was turned off, so the program will not send this start again (${p.label}).`);
+    await end("start_cancelled", `The automation was turned off, so the program will not send this start again (${p.label}).`);
     return false;
   }
   if (now - p.requestedMs < PENDING_START_RETRY_MS) return false;
@@ -378,36 +377,34 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   if (odd || p.ran || p.reacted || observations.some((o) => o.status === SLEEPING)) {
     // It may have cleaned, or been stopped or sent home by the owner: a second command could undo that.
     if (!giveUp && !isIn(s.status, DOCKED_IDLE) && s.status !== 5) return false;
-    await deleteSetting(db, "pending_start");
     // This was a stop at the robot or in Mi Home, and it counts for the scheduled cleans like a stop command (slotSigns).
     // A fault may explain why the robot did not leave the dock (a refused clean), not why it came back.
     // When the stop came is known only for `ran`; else it may have been just now.
     if ((p.ran || (p.reacted && !fault)) && !odd) await putSetting(db, "hand_stop_ms", p.ran ? p.requestedMs : now, now);
-    if (p.ran) return false; // told when it was seen
-    await addEvent(
-      db,
-      now,
+    if (p.ran) {
+      await deleteSetting(db, "pending_start"); // told when it was seen
+      return false;
+    }
+    await end(
       "start_unclear",
       odd
         ? `It is not clear whether the robot cleaned (${p.label}): it was in a state that the program cannot judge. It was not started again. Now: ${statusText(s.status)}.`
         : p.reacted
           ? `The dock had begun to work for this start (${p.label}), but the robot did not set off: somebody may have stopped it, or it refused the clean. It was not started again. Now: ${nowText(s)}.`
           : `The robot was asleep and, it seems, did not start (${p.label}). It was not started again. Now: ${statusText(s.status)}.`,
-      { alert: odd ? undefined : never },
+      odd ? undefined : never,
     );
     return false;
   }
   if (giveUp) {
-    await deleteSetting(db, "pending_start");
-    await addEvent(db, now, "start_failed", `In the end the robot did not start (${p.label}). Now: ${statusText(s.status)}.`, { alert: never });
+    await end("start_failed", `In the end the robot did not start (${p.label}). Now: ${statusText(s.status)}.`, never);
     return false;
   }
   // Re-send from the dock, or when a start left it paused without ever moving (on the way home it was moving).
   const pausedNeverMoved = s.status === 5 && !p.homeward && !observations.some((o) => isIn(o.status, FLOOR));
   if (!isIn(s.status, DOCKED_IDLE) && !pausedNeverMoved) return false;
   if (p.req.rooms?.length && p.req.mapUid !== undefined && (await readRooms(client)).mapUid !== p.req.mapUid) {
-    await deleteSetting(db, "pending_start");
-    await addEvent(db, now, "start_failed", `The robot did not start (${p.label}), and the map has changed since then: the same room numbers may mean other rooms. It was not started again.`);
+    await end("start_failed", `The robot did not start (${p.label}), and the map has changed since then: the same room numbers may mean other rooms. It was not started again.`);
     return false;
   }
   const res = await startAndRemember(db, client, async () => p, { ...timing(deps), allowPaused: pausedNeverMoved }, { ...p, attempts: p.attempts + 1 });

@@ -145,15 +145,23 @@ export async function changeSetting<K extends keyof Saved>(db: D1Database, key: 
   throw new Error("Nothing was saved, because other changes came at the same moment. Try again.");
 }
 
+const settingDelete = (db: D1Database, key: keyof Saved) => db.prepare("DELETE FROM settings WHERE key = ?").bind(key);
+
 export async function deleteSetting(db: D1Database, key: keyof Saved): Promise<void> {
-  await db.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
+  await settingDelete(db, key).run();
 }
 
-export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: Record<string, unknown> & { alert?: Alert }): Promise<void> {
-  await db
-    .prepare("INSERT INTO events (at_ms, kind, message, data) VALUES (?, ?, ?, ?)")
-    .bind(now, kind, message, data === undefined ? null : JSON.stringify(data))
-    .run();
+type EventData = Record<string, unknown> & { alert?: Alert };
+const eventWrite = (db: D1Database, now: number, kind: string, message: string, data?: EventData) =>
+  db.prepare("INSERT INTO events (at_ms, kind, message, data) VALUES (?, ?, ?, ?)").bind(now, kind, message, data === undefined ? null : JSON.stringify(data));
+
+export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: EventData): Promise<void> {
+  await twice(() => eventWrite(db, now, kind, message, data).run()); // some of these lines go to the owner's phone
+}
+
+/** Deletes a setting and tells the history why, both or nothing: a line that needs the owner must not get lost when the database fails in between. */
+export async function endSetting(db: D1Database, key: keyof Saved, now: number, kind: string, message: string, data?: EventData): Promise<void> {
+  await db.batch([settingDelete(db, key), eventWrite(db, now, kind, message, data)]);
 }
 
 export async function recentEvents(db: D1Database, limit: number): Promise<EventRow[]> {
