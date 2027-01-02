@@ -21,11 +21,11 @@ const lines: string[] = [];
 let app: Running;
 const password = () => readFileSync(passwordFile(dataDir), "utf8").trim();
 
-/** fetch() does not let a test choose the Host header. */
-function call(p: string, { host, method = "GET", headers = {}, body }: { host?: string; method?: string; headers?: Record<string, string>; body?: string } = {}) {
+/** fetch() does not let a test choose the Host header. `from`: the address of this computer that the request comes from. */
+function call(p: string, { host, from, method = "GET", headers = {}, body }: { host?: string; from?: string; method?: string; headers?: Record<string, string>; body?: string } = {}) {
   return new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; text: string }>((resolve, reject) => {
     const u = new URL(app.url);
-    const req = request({ host: "127.0.0.1", port: u.port, path: p, method, headers: { Host: host ?? u.host, ...headers } }, (res) => {
+    const req = request({ host: "127.0.0.1", localAddress: from, port: u.port, path: p, method, headers: { Host: host ?? u.host, ...headers } }, (res) => {
       let text = "";
       res.setEncoding("utf8").on("data", (d) => (text += d)).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, text }));
     });
@@ -33,8 +33,8 @@ function call(p: string, { host, method = "GET", headers = {}, body }: { host?: 
   });
 }
 
-const login = (pw: string, origin = app.url, host?: string, extra: Record<string, string> = {}) =>
-  call("/login", { method: "POST", host, headers: { "Content-Type": "application/json", Origin: origin, ...extra }, body: JSON.stringify({ password: pw }) });
+const login = (pw: string, origin = app.url, host?: string, extra: Record<string, string> = {}, from?: string) =>
+  call("/login", { method: "POST", host, from, headers: { "Content-Type": "application/json", Origin: origin, ...extra }, body: JSON.stringify({ password: pw }) });
 const cookieOf = (r: { headers: Record<string, unknown> }) => (r.headers["set-cookie"] as string[])[0]!.split(";")[0]!;
 
 before(async () => {
@@ -121,12 +121,51 @@ test("a long request that is refused does not cost the connection to the runtime
   assert.ok(connections < REQUESTS / 2, `${connections} connections for ${REQUESTS} requests`);
 });
 
+const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
+const register = (address: string, host?: string) =>
+  call("/register", { method: "POST", host, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [address], client_name: "Claude", token_endpoint_auth_method: "none" }) });
+
+test("the runtime answers only this server, on the port of its own that it opens too", async () => {
+  // Every other program on this computer can reach that port, and nothing there would check the address or the visitor.
+  let port = 0;
+  const note = (m: unknown) => void (port = Number((m as { connectParams: { port: string } }).connectParams.port));
+  subscribe("undici:client:connected", note);
+  for (let i = 0; i < 50 && !port; i++) {
+    await call("/nope"); // the connection of an earlier test may still be open: it closes after a second without use
+    if (!port) await new Promise((r) => setTimeout(r, 1500));
+  }
+  unsubscribe("undici:client:connected", note);
+  const ask = (path: string, headers: Record<string, string> = {}) =>
+    new Promise<number>((resolve, reject) => request({ host: "127.0.0.1", port, path, headers }, (res) => (res.resume(), resolve(res.statusCode!))).on("error", reject).end());
+  for (const p of ["/", "/mcp", "/login", "/.well-known/oauth-protected-resource/mcp"]) assert.equal(await ask(p), 403, p);
+  assert.equal(await ask("/", { "X-From-Server": "1", "MF-Original-URL": "http://localhost/" }), 403);
+  // The same header from a visitor of the real port changes nothing.
+  assert.equal((await call("/", { method: "POST", headers: { "X-From-Server": "1" } })).status, 200);
+});
+
+test("an error that the Worker does not catch is not shown to the visitor, and a long path does not fill the log", async () => {
+  // The storage refuses a key that long, and the library of the sign-in does not expect that.
+  const form = { grant_type: "authorization_code", client_id: "z".repeat(600), code: "a:b:c" };
+  const r = await call("/token", { method: "POST", host: "vacuum.example", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+  assert.deepEqual([r.status, r.text], [500, "The program did not answer. Try again in a moment.\n"]);
+  assert.equal((await call(`/${"a".repeat(5000)}`, { method: "TRACE" })).status, 502); // the runtime takes no TRACE
+  assert.match(lines.at(-1)!, /^TRACE \/a+: /);
+  assert.ok(lines.at(-1)!.length < 300, String(lines.at(-1)!.length));
+});
+
 test("Claude can register here too: the day's count finds the database", async () => {
-  const ask = (address: string) =>
-    call("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [address], client_name: "Claude", token_endpoint_auth_method: "none" }) });
-  assert.equal((await ask("https://claude.ai/some/other/page")).status, 400);
-  const r = await ask("https://claude.ai/api/mcp/auth_callback");
+  assert.equal((await register("https://claude.ai/some/other/page")).status, 400);
+  const r = await register(CLAUDE);
   assert.equal(r.status, 201, r.text);
+});
+
+test("Claude can be connected through the public address, whichever address was opened first", async () => {
+  for (const [host, origin] of [[undefined, app.url], ["vacuum.example", "https://vacuum.example"]] as const) {
+    const client_id = JSON.parse((await register(CLAUDE, host)).text).client_id as string;
+    const ask = { response_type: "code", client_id, redirect_uri: CLAUDE, state: "s", code_challenge: "c".repeat(43), code_challenge_method: "S256", resource: `${origin}/mcp` };
+    const page = await call(`/authorize?${new URLSearchParams(ask)}`, { host });
+    assert.equal(page.status, 200, `${origin}: ${page.text}`);
+  }
 });
 
 test("a request that comes one byte at a time takes no more memory than its size", { timeout: 60_000 }, async () => {
@@ -404,7 +443,9 @@ test("the Worker gets the login without the robot's key", () => {
 // Last: it uses up the sign-in tries of this minute.
 test("a visitor cannot choose the address that the sign-in limit counts, or the address of the request", async () => {
   const codes: number[] = [];
+  /** Any address 127.x.y.z is this computer, so a program here could take another one for each try. A Mac has only the first. */
+  const from = (i: number) => (process.platform === "darwin" ? undefined : `127.0.0.${i + 1}`);
   // The limit is 10 in each minute of the clock. 21 tries reach it also when a minute ends between them.
-  for (let i = 0; i < 21 && !codes.includes(429); i++) codes.push((await login("wrong-wrong-wrong-wrong", app.url, undefined, { "CF-Connecting-IP": `192.0.2.${i}`, "MF-Original-URL": "https://vacuum.example/login" })).status);
+  for (let i = 0; i < 21 && !codes.includes(429); i++) codes.push((await login("wrong-wrong-wrong-wrong", app.url, undefined, { "CF-Connecting-IP": `192.0.2.${i}`, "MF-Original-URL": "https://vacuum.example/login" }, from(i))).status);
   assert.ok(codes.includes(429), codes.join());
 });
