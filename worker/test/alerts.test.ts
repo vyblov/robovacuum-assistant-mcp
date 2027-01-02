@@ -16,7 +16,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const ON = "Alerts are on. A message comes only when something needs you.";
 const LOGIN = "The Xiaomi login has expired. Sign in again on your computer with a new QR code.";
-const DRY = "A scheduled clean did not start, and neither did the dry clean instead of it. The history in the panel says why.";
+const DRY = "A scheduled clean did not start, and the dry clean instead of it came to nothing. The history in the panel says why.";
 const CHECK = "The automatic check does not work: the same error came twice in a row. The history in the panel names it.";
 const AWAY = "The robot has not been reached for an hour. Until it is, no dry clean starts by itself. The panel says more.";
 const BACK = "The robot can be reached again.";
@@ -176,7 +176,7 @@ describe("sending", () => {
     expect(sent.join("\n").split("\n")).toEqual([
       "Сповіщення ввімкнено. Повідомлення приходить, лише коли потрібні ви.",
       "Вхід у Xiaomi закінчився. Увійдіть на комп'ютері ще раз за новим QR-кодом.",
-      "Прибирання за розкладом не почалося, і сухе замість нього теж. Причина є в історії в панелі.",
+      "Прибирання за розкладом не почалося, а із сухим замість нього нічого не вийшло. Причина є в історії в панелі.",
       "Автоматичне прибирання зупинили саме тоді, коли воно починалося, тож робот ще може поїхати. Якщо він прибирає, натисніть «Стоп» ще раз.",
       "Розклад у самому роботі змінився. Перевірте час у панелі й натисніть «Зберегти»: доти сухе прибирання саме не запуститься.",
       "Автоматична перевірка не працює: та сама помилка двічі поспіль. Вона є в історії в панелі.",

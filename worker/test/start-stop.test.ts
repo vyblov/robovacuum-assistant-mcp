@@ -402,7 +402,19 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
     robot.startSteps = [{ status: 6, faults: [210009] }];
     const r = await start({ mode: "wet" });
     expect(r).toMatchObject({ result: "failed", stoppedByHand: false });
-    expect(r.detail).toContain("The robot set off, but then it reported: could not get back to the dock");
+    expect(r.detail).toBe("The start ended with an error: could not get back to the dock (210009) (now: going to the dock).");
+  });
+
+  it("nor is one that only washed the mop on the dock and then refused said to have set off", async () => {
+    robot.startSteps = [{ status: 7 }, { status: 5, faults: [210030] }];
+    const action = robot.action.bind(robot);
+    robot.action = async (...a) => {
+      [robot.area, robot.cleanS] = [0, 40]; // the last job is the refused one now, and it has a duration
+      return action(...a);
+    };
+    const r = await start({ mode: "wet" });
+    expect(r.result).toBe("failed");
+    expect(r.detail).toBe("The start ended with an error: little or no water in the clean water tank (210030) (now: paused). Refill the water tank and try again.");
   });
 
   it("just after it set off: that start is over, whatever the robot shows later", async () => {

@@ -429,7 +429,7 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   else if (stoppedByHand(res)) await addEvent(db, deps.now(), "start_stopped", `The command was repeated (${p.label}). ${res.detail}`, { steps: res.steps });
   else if (!res.sent && (res.status === null || isUnfamiliar(res.status))) return true; // still under watch (afterStart), the next tick goes on
   else if (res.outcome === "failed" || res.outcome === "busy") {
-    await addEvent(db, deps.now(), "start_failed", `The repeated command did not go through (${p.label}): ${res.detail}`, { steps: res.steps, alert: never });
+    await addEvent(db, deps.now(), "start_failed", `The repeated start came to nothing (${p.label}): ${res.detail}`, { steps: res.steps, alert: never });
   }
   return true;
 }
