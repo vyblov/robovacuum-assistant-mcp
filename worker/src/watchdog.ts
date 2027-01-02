@@ -34,6 +34,7 @@ import {
   sawStatusSince,
   type SlotOutcome,
   type SlotRow,
+  twice,
   updateSlot,
   whyCancelled,
 } from "./store.ts";
@@ -222,6 +223,8 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
   const id = crypto.randomUUID();
   /** Of the automation's own start: nothing more is sent for it once the automation is turned off. */
   let slotMs: number | undefined;
+  /** Once the command is out. */
+  let out: StartResult | null = null;
   const cancelled = () => whyCancelled(db, id, slotMs);
   // The cron writes its own line about its starts.
   const stopAgain = async () => (await haltAfter(db, client, t.now, "the start", !retry && slotMs === undefined))?.again ?? null;
@@ -252,16 +255,19 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
       sending: () => putClaimed(db, id, "halt", null, t.now()),
       stopAgain,
     });
+    if (res.sent) out = res;
     // Seen between two ticks, so no observation has it (see slotSigns).
-    if (res.unclear || isUnfamiliar(res.status)) await putSetting(db, "odd_seen_ms", t.now(), t.now());
+    if (res.unclear || isUnfamiliar(res.status)) await twice(() => putSetting(db, "odd_seen_ms", t.now(), t.now()));
     if (res.outcome === "cancelled") {
       // The answer says that nothing is sent again: also not after the automation is turned on once more.
-      if (retry) await putClaimed(db, id, "pending_start", null, t.now());
+      if (retry) await twice(() => putClaimed(db, id, "pending_start", null, t.now()));
       return res;
     }
-    await afterStart(db, id, res, what, t.now(), retry);
-    return (await cancelled()) === "stopped" ? asCancelled(res) : res;
+    await twice(() => afterStart(db, id, res, what, t.now(), retry));
+    return (await twice(cancelled)) === "stopped" ? asCancelled(res) : res;
   } catch (e) {
+    // Only saving it failed. An error would read as if nothing had been sent, and the automation would send it again.
+    if (out) return { ...out, detail: `${out.detail} This could not be saved (${(e as Error).message}), so the program may not check this start again: look at the robot.` };
     // After a stop nobody should try again because of an error.
     const why = await cancelled();
     if (why) {
@@ -270,7 +276,7 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
     }
     throw e;
   } finally {
-    await releaseStart(db, id);
+    await twice(() => releaseStart(db, id)).catch(() => {}); // the claim ends by itself too (untilMs)
   }
 }
 
@@ -613,7 +619,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   try {
     res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: signs.docked === "paused" });
   } catch (e) {
-    await retryLater((e as Error).message); // startClean throws only while nothing was sent that could run; an error while its result is saved ends here too
+    await retryLater((e as Error).message); // thrown only while nothing was sent that could run
     return true;
   }
   if (res.outcome === "cancelled") {

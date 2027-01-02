@@ -1825,6 +1825,53 @@ describe("the robot is idle (status 1)", () => {
   });
 });
 
+describe("the start command is out, and the database fails while the result is saved", () => {
+  const SAVE = "INSERT INTO settings (key, value, updated_ms) SELECT ?"; // "pending_start"
+  const RELEASE = "DELETE FROM settings WHERE key = 'start_in_progress' AND json_extract";
+  const startWith = (db: D1Database) => startCleaning(db, mcpDeps(robot, clock), { mode: "dry" });
+
+  for (const after of [false, true]) {
+    it(`once (${after ? "the answer" : "the question"} is lost): the start stays under watch`, async () => {
+      robot.ignoreStarts = 2;
+      expect(await startWith(failingDb(SAVE, { after }))).toMatchObject({ result: "accepted" });
+      expect(await pendingStart()).toMatchObject({ req: { mode: 1 } });
+      clock.advance(5 * MIN);
+      await tick();
+      expect(robot.status).toBe(4);
+    });
+  }
+
+  it("again and again: the answer tells what the robot did, and that nobody may follow it up", async () => {
+    robot.ignoreStarts = 2;
+    const r = await startWith(failingDb(SAVE, { times: NEVER }));
+    expect(r.result).toBe("accepted");
+    expect(r.detail).toContain("the program may not check this start again");
+    expect(await pendingStart()).toBeNull();
+  });
+
+  it("a robot that cleans has started, whatever becomes of the claim", async () => {
+    expect(await startWith(failingDb(RELEASE, { times: NEVER }))).toMatchObject({ result: "started", detail: "The robot started: vacuuming." });
+  });
+
+  it("the automatic dry clean at the last check: no message that it failed, while it cleans", async () => {
+    for (const sql of [RELEASE, "SELECT (SELECT value FROM settings WHERE key = 'config')"]) {
+      await resetDb();
+      [robot, clock] = [new FakeRobot(), new Clock(AT_10 - 30 * MIN)];
+      await schedule();
+      robot.battery = 10; // waits for the last check
+      await ticksUntil(robot, clock, AT_10 + 170 * MIN);
+      clock.t = AT_10 + 176 * MIN;
+      const broken = failingDb(sql);
+      // Only once the robot cleans: before that nothing is out yet.
+      const db = { prepare: (q: string) => (robot.status === 4 ? broken : env.DB).prepare(q), batch: env.DB.batch.bind(env.DB) } as D1Database;
+      await runTick(db, tickDeps(robot, clock));
+      expect(robot.status).toBe(4);
+      expect((await events()).at(-1)!.message).toContain("A dry clean of the whole home was started.");
+      expect(await slot()).toBe("dry_started");
+    }
+  });
+});
+
 describe("the cloud does not answer a start command", () => {
   for (const answer of [-704083036, "throw"] as const) {
     it(`${answer}: the program looks at the robot before it sends anything else`, async () => {
