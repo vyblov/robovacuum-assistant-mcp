@@ -103,8 +103,8 @@ flowchart TB
     mcp["mcp.ts<br/>tools"]
     panel["panel.ts<br/>requests of the panel"]
     timer(["Timer<br/>every 5 minutes"])
-    actions["actions.ts<br/>shared commands"]
-    watchdog["watchdog.ts<br/>starts, missed cleans,<br/>settings put back"]
+    actions["actions.ts, halt.ts<br/>shared commands, stop"]
+    watchdog["watchdog.ts, start.ts, slot.ts<br/>starts, missed cleans,<br/>settings put back"]
     vacuum["vacuum.ts, session.ts<br/>commands of the robot,<br/>Xiaomi login"]
     db[("D1 database<br/>settings, history,<br/>encrypted login")]
   end
@@ -122,7 +122,9 @@ flowchart TB
   actions -->|"start"| watchdog
   actions -->|"other commands"| vacuum
   watchdog --> vacuum
+  actions <--> db
   watchdog <--> db
+  vacuum <-->|"the login"| db
   login -->|"on Cloudflare: a secret<br/>at home: a file"| vacuum
   vacuum <-->|"on Cloudflare: everything<br/>at home: the map"| cloud
   vacuum <-->|"at home:<br/>commands, status"| direct

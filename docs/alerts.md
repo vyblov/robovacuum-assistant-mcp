@@ -28,7 +28,7 @@ The same message comes at most once in 20 hours; a second case in that time is o
      ```
    - At home with Node.js: set the environment variable `ALERT_URL` before every start, in the way shown [for `PUBLIC_URL`](home.md#from-a-phone-and-from-claude).
    - At home with Docker: `docker rm -f robovacuum-assistant`, then the same `docker run` with `-e ALERT_URL=https://ntfy.sh/your-topic` added. The data stays. With Docker Compose: write `ALERT_URL=https://ntfy.sh/your-topic` into the file `.env` and run `docker compose up -d`.
-4. **Wait for "Alerts are on".** It comes within about 5 minutes. If it does not, the log says why: on Cloudflare run `npx wrangler tail` and wait for the next check; at home it is the window of the program or `docker logs robovacuum-assistant`. The log does not show the address. If it says nothing about the phone, the message has left, and the name in the app is probably another one.
+4. **Wait for "Alerts are on".** It comes within about 5 minutes. If it does not, the log says why, once for each problem. On Cloudflare, open the Worker `robovacuum-assistant` on <https://dash.cloudflare.com/> and look at its logs (`npx wrangler tail` shows only what comes after you start it, so it may miss the line). At home it is the window of the program or `docker logs robovacuum-assistant`. The log does not show the address. If it says nothing about the phone, the message has left, and the name in the app is probably another one.
 
 For messages in Ukrainian, set `ALERT_LANGUAGE` to `uk` in the same way. Without it they are in English.
 
@@ -39,6 +39,7 @@ To turn the messages off, run `npx wrangler secret delete ALERT_URL`; at home st
 - **Silence does not mean that all is well.** The messages come from the program itself. While the computer at home is off, asleep or without internet, or while Cloudflare does not work, nothing is sent.
 - There is no message when a dry clean started as it should, nor when the program decided not to start one, for example because the robot was not on its dock. The history says so.
 - If a try of the dry clean failed, and the program then did not run until three hours after the scheduled time, no message tells you that it came to nothing. The history has only the failed try.
+- There is no message while the program has no Xiaomi login at all or does not know your time zone, nor when it could not put a setting back after a clean. The panel or the history says so.
 - A start that you gave yourself gets no message: you had the answer.
 - A message that does not get through is sent again at the next check, every 5 minutes until it does. ntfy.sh keeps it for 12 hours; a phone that is offline for longer does not get it.
 

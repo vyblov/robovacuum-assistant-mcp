@@ -63,12 +63,12 @@ sequenceDiagram
     App->>P: stop
     Note over P: Removes the mark,<br/>so nothing more of the start is sent
     P->>X: stop
-    opt the start was on its way through the cloud, or the robot still cleans
-      P->>X: stop, once more
-    end
     loop every 5 seconds, for up to 15 seconds
       P->>X: has it stopped?
       X-->>P: status
+      opt once, if the start was on its way through the cloud, or the robot still cleans after 10 seconds
+        P->>X: stop, once more
+      end
     end
     P-->>App: the start was cancelled, the robot is not moving
   end
@@ -108,5 +108,5 @@ If you stop or pause the robot, or send it to the dock, through the program at o
 - The Worker prefers doing nothing to guessing. It starts the replacement dry clean only when its history shows that the robot stayed on the dock, or, after a gap in the history, when the robot reports no water and the area of its last job has not changed. A robot that stands idle counts as docked only if the history shows that it was on the dock.
 - The X20 Max has no water level sensor that the program could read. "No water" is recognised by fault codes, mainly 210030. 23 of the 37 other models list such a sensor (property 2.98); the program does not use it yet.
 - The format of the robot's own schedule is undocumented, so you tell the Worker once when your wet cleans are scheduled (`set_auto_dry`, or the panel). The times are in the zone `TIMEZONE`.
-- The messages to the phone need no list of their own of what went wrong. The history line that needs the owner has a mark (`alert` in its data), and after each check `alerts.ts` looks at the lines that came since the last message. Two things have no line: an error that came twice in a row, and the robot that was not reached for an hour. All that is due goes out in one request, and a row in the database lets only one of two checks at the same moment send it. What was sent is written down only after the server took it.
+- The messages to the phone need no list of their own of what went wrong. The history line that needs the owner has a mark (`alert` in its data), and after each check `alerts.ts` looks at the lines that came since the last message. Two things have no marked line: an error that came twice in a row, and the robot that was not reached for an hour. All that is due goes out in one request, and a row in the database lets only one of two checks at the same moment send it. What was sent is written down only after the server took it.
 - A setting is changed only if its old value could be read, because otherwise it could not be put back.
