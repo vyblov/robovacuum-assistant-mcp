@@ -15,7 +15,7 @@ You need the robot in the Mi Home app, a Cloudflare account (the free plan is en
    npx wrangler kv namespace create robovacuum-assistant-oauth --binding OAUTH_KV
    ```
 3. Open `wrangler.jsonc` in a text editor. The two ids must no longer be zeros. Set `TIMEZONE` to the time zone of your home, for example `"Europe/Berlin"` ([list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), column "TZ identifier"). While it is empty or wrong, the panel says so and no dry clean starts by itself.
-4. Create the tables. Answer yes; both files get a green check mark:
+4. Create the tables. Answer yes; every file in the list gets a green check mark:
    ```sh
    npm run db:migrate:remote
    ```

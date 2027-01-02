@@ -342,7 +342,7 @@ export class CloudClient implements MiotClient {
       };
       await putSetting(db, "renew", next, now);
       if (relogin && !state.reloginRequired) {
-        await addEvent(db, now, "relogin_required", "Xiaomi no longer accepts the saved login. A new QR login is needed (scripts/xiaomi-login.ts).", { alert: "login" });
+        await addEvent(db, now, "relogin_required", `Xiaomi no longer accepts the saved login. A new QR login is needed: ${LOGIN_COMMANDS}.`, { alert: "login" });
       }
       throw e;
     }
@@ -488,8 +488,12 @@ export async function sessionHealth(env: { DB: D1Database } & HomeEnv): Promise<
   return way === "cloud" ? login : { ...login, used_for: "only the map: the program talks to the robot directly in the home network, also when this login has expired" };
 }
 
+/** For the texts that ask for a login: the program does not know how it was started. */
+export const LOGIN_COMMANDS =
+  "`npm run login`, with Docker `docker exec -it robovacuum-assistant npm run login`, for a program on Cloudflare `npm run login -- --upload`";
+
 export const damagedLogin = (error: string) =>
-  `The saved Xiaomi login (XIAOMI_SESSION) is damaged: ${error}. Sign in again with \`npm run login\`; for a program on Cloudflare with \`npm run login -- --upload\`.`;
+  `The saved Xiaomi login (XIAOMI_SESSION) is damaged: ${error}. Sign in again: ${LOGIN_COMMANDS}.`;
 
 async function cloudLogin(db: D1Database, raw: string | undefined): Promise<Record<string, unknown>> {
   const { seed, error } = readSeed(raw);

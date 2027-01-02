@@ -4,7 +4,7 @@ import { forModel, needProfile, profileOf, unsupportedText, untestedNote } from 
 import { listRooms, type Room, resolveRooms } from "./rooms.ts";
 import { type AutoDryConfig, changeConfig, getConfig, markAddedSlots } from "./schedule.ts";
 import { haltAfter, haltResult, seeHalt } from "./halt.ts";
-import { clientFromEnv, type MiotClient } from "./session.ts";
+import { clientFromEnv, LOGIN_COMMANDS, type MiotClient } from "./session.ts";
 import { type JobMark, type StartRequest, stoppedByHand } from "./start.ts";
 import { addEvent, cancelSlotRetry, cancelStart, endHalt, getSetting, type Halt, startWaits, twice } from "./store.ts";
 import { normalizeTime } from "./time.ts";
@@ -46,7 +46,7 @@ export function defaultDeps(env: Cloudflare.Env): Deps {
   };
 }
 
-export const NO_LOGIN = "The Xiaomi login is not set up yet: run scripts/xiaomi-login.ts once on a computer and scan the QR code in Mi Home.";
+export const NO_LOGIN = `The Xiaomi login is not set up yet. On a computer in the home network, in the folder worker, run ${LOGIN_COMMANDS}, and scan the QR code in Mi Home.`;
 
 export async function need(deps: Deps): Promise<MiotClient> {
   if (!deps.client) throw new Error(NO_LOGIN);

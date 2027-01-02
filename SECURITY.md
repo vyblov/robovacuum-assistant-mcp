@@ -10,7 +10,7 @@ This is a spare-time project of one person, so there is no fixed time for an ans
 
 ## Which version
 
-Only the latest version gets fixes. A fix comes out as a new [release](https://github.com/vyblov/robovacuum-assistant-mcp/releases), and [CHANGELOG.md](CHANGELOG.md) marks it **Security** and says what to do. The branch `main` is the latest release or newer. How to update: [Update and removal](docs/update.md). The panel shows your version at the bottom of the page once you are signed in, and `vacuum_status` names it.
+Only the latest version gets fixes. A fix comes out as a new [release](https://github.com/vyblov/robovacuum-assistant-mcp/releases), and [CHANGELOG.md](CHANGELOG.md) marks it **Security** and says what to do. The branch `main` is the latest release or newer; a copy of it shows the number of the latest release, even when it is newer than that release. Fixes that are not in a release yet are on `main`, and the changelog lists them under "Unreleased". How to update: [Update and removal](docs/update.md). The panel shows your version at the bottom of the page once you are signed in, and `vacuum_status` names it.
 
 The program does not look for new versions itself. To hear about a fix, press **Watch**, **Custom** on the [page of the project](https://github.com/vyblov/robovacuum-assistant-mcp) and choose **Releases**. Without a GitHub account, follow the [feed of releases](https://github.com/vyblov/robovacuum-assistant-mcp/releases.atom) in a feed reader.
 

@@ -1,5 +1,5 @@
 // The simulated robot of the tests and of the demo (npm run demo).
-import type { ActionResult, Download, MiotClient, PropRef, PropSet, PropValue } from "../src/session.ts";
+import { type ActionResult, type Download, MIOT, type MiotClient, type PropRef, type PropSet, type PropValue } from "../src/session.ts";
 
 const STATUS_FOR_MODE: Record<number, number> = { 1: 4, 2: 17, 3: 16, 4: 4 };
 
@@ -128,7 +128,7 @@ export class FakeRobot implements MiotClient {
       if (step.faults) this.faults = step.faults;
       this.pending = this.pending.steps.length ? { steps: this.pending.steps, polls: this.wakeAfterPolls } : null;
     }
-    if (this.offline) return props.map((p) => ({ ...p, code: -704042011 }));
+    if (this.offline) return props.map((p) => ({ ...p, code: MIOT.offline }));
     return props.map((p) => {
       if (this.failProps.has(`${p.siid}.${p.piid}`)) return { ...p, code: -704040003 };
       const value = this.value(p);
@@ -138,6 +138,7 @@ export class FakeRobot implements MiotClient {
 
   async setProps(props: PropSet[]): Promise<PropValue[]> {
     this.maybeThrow("setProps");
+    if (this.offline) return props.map((p) => ({ siid: p.siid, piid: p.piid, code: MIOT.offline }));
     const code = (p: PropSet) => (this.refuseSet.has(`${p.siid}.${p.piid}`) ? -4001 : this.setCode);
     for (const p of props) {
       this.asked.add(`${p.siid}.${p.piid}`);
@@ -176,6 +177,7 @@ export class FakeRobot implements MiotClient {
     this.log.push(`action ${siid}.${aiid} ${JSON.stringify(input)}`);
     const k = `${siid}.${aiid}`;
     this.maybeThrow(`action ${k}`);
+    if (this.offline) return { code: MIOT.offline };
     if (this.refuseActions.has(k)) return { code: -4001 };
     const answer = this.unclearActions.get(k);
     if (["2.2", "2.3", "2.7"].includes(k) && this.ignoreHalts > 0) {

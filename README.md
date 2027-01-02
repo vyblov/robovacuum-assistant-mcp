@@ -51,11 +51,13 @@ The robot is simulated, and nothing is sent to Xiaomi. Cloudflare's tool `wrangl
 
 ## What has been tried
 
+All cleans and commands with a real robot were tried with version 0.1.0 or before it. Since then, large parts of the code that starts, stops and decides were written anew. My own copy on Cloudflare has run that newer code since 2 January 2027 (commit 594db3e). So far it has only read the state and the rooms of the real robot and made its check every 5 minutes: no start, stop or dry clean has been tried with it yet. The repairs made after that commit were tried only with the simulated robot.
+
 - **Through Xiaomi's cloud, on a real X20 Max:** a clean of one room started from the panel, the dry clean instead of a missed wet one, washing and drying the mop, reading and resetting the counters, reading the rooms and the map.
 - **Directly in the home network, on a real X20 Max:** one dry clean of one room with pause, resume, stop and the way back to the dock, without the cloud.
 - **Not yet, on Cloudflare:** the setup from zero with the password.
 - **Not yet, at home:** a clean in the way that the login chooses (directly, with the map from the cloud); Docker with a robot; a Mac, a real Linux machine or a Raspberry Pi; an address from Tailscale or a tunnel.
-- **Not yet, anywhere:** another water level or number of passes, leaving real carpets alone, and any other model.
+- **Not yet, anywhere:** another water level or number of passes, leaving real carpets alone, the look whether the robot obeys a stop, a message to a real phone, and any other model.
 
 The tests use a simulated robot. The full list, and the known limits: [docs/limits.md](docs/limits.md).
 
@@ -101,8 +103,8 @@ flowchart TB
     mcp["mcp.ts<br/>tools"]
     panel["panel.ts<br/>requests of the panel"]
     timer(["Timer<br/>every 5 minutes"])
-    actions["actions.ts<br/>shared commands"]
-    watchdog["watchdog.ts<br/>starts, missed cleans,<br/>settings put back"]
+    actions["actions.ts, halt.ts<br/>shared commands, stop"]
+    watchdog["watchdog.ts, start.ts, slot.ts<br/>starts, missed cleans,<br/>settings put back"]
     vacuum["vacuum.ts, session.ts<br/>commands of the robot,<br/>Xiaomi login"]
     db[("D1 database<br/>settings, history,<br/>encrypted login")]
   end
@@ -120,7 +122,9 @@ flowchart TB
   actions -->|"start"| watchdog
   actions -->|"other commands"| vacuum
   watchdog --> vacuum
+  actions <--> db
   watchdog <--> db
+  vacuum <-->|"the login"| db
   login -->|"on Cloudflare: a secret<br/>at home: a file"| vacuum
   vacuum <-->|"on Cloudflare: everything<br/>at home: the map"| cloud
   vacuum <-->|"at home:<br/>commands, status"| direct
@@ -139,7 +143,8 @@ More: [docs/architecture.md](docs/architecture.md), with a diagram of a start an
 - **Two places to run it.** It began on Cloudflare, because I did not want to keep a server running at home. There is nothing to look after there: the database, the timer and a secure address are all in one place, and I already knew it from other projects. The version for your own computer came later, so that people without a Cloudflare account can use the program too, and it does not depend on Cloudflare alone.
 - **Each place reaches the robot in its own way.** Cloudflare is outside your home network, so it goes through Xiaomi's cloud. That works from anywhere, and nothing at home has to be opened to the internet. The price is that Xiaomi can change or block this access (see [Limits](docs/limits.md)). At home the program talks to an X20 Max directly and needs Xiaomi's cloud only for the map, or not at all. Commands go on working when Xiaomi's login expires. The robot itself stays connected to Xiaomi's cloud, for Mi Home.
 - **The way to the robot never changes by itself.** If the program went over to the cloud when the robot does not answer at home, the same command could reach the robot twice, and you would not know what goes through Xiaomi.
-- **One code for both places.** Only the last step to the robot differs, so a mistake is fixed once.
+- **One code for both places.** The tools, the panel and the rules are the same, so a mistake in them is fixed once. At home a small server does what Cloudflare does around them, and adds the direct line to the robot.
+- **Rather nothing than a guess.** The robot accepts a command before it does anything, so the program looks whether it moves. It starts a dry clean by itself only when it can tell that the robot is on its dock and that the scheduled clean did not run. More of these choices: [docs/architecture.md](docs/architecture.md#choices-that-explain-the-code).
 
 ## Security
 
