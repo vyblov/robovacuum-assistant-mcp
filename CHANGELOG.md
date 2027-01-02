@@ -7,6 +7,7 @@ What changed for somebody who runs the program. If an update needs a step by han
 ## Unreleased
 
 - **By hand, with Docker or Podman:** build with `docker build --pull -t robovacuum-assistant .` from now on. Without `--pull` a computer that has the image of Node.js keeps that old one, even after an update. Docker Compose does it by itself: `docker compose up -d --build`.
+- **By hand, on Cloudflare:** run `npm run db:migrate:remote` before `npm run deploy`, as in [docs/update.md](docs/update.md). It gives the table of the scheduled cleans a new column. Without it, one dry clean that does not get through at the first try stops the automation until three hours after the scheduled time: every check ends with an error. At home the program does this by itself when it starts. Version 0.1.0 still works with the new column, if you go back. With it, `vacuum_history` gives the reason in words while a dry clean waits for another try; before, it showed only the number of tries.
 - The instructions moved from the README to the folder [docs](docs). The README is now an introduction.
 - The 37 models that nobody has tried are called experimental, also in the answer of `vacuum_status`. What the program does with them is the same.
 - After "Stop", "Pause" and "To the dock" the program looks whether the robot obeys, and says so if it does not. The command goes out as early as before; the answer now comes after 5 to 15 seconds (up to about 35 when Xiaomi's cloud is slow).

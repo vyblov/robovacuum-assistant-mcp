@@ -27,7 +27,7 @@ MCP (Model Context Protocol) is the way Claude and ChatGPT call outside tools, O
 | `rooms.ts`, `map.ts` | the robot's map: room names, and the picture that `worker/public/map.js` draws in the panel |
 | `session.ts` | the way to the robot, directly or through the cloud; keeping and renewing the Xiaomi login |
 | `xiaomi.ts` | Xiaomi's cloud: QR login, request signing and encryption |
-| `store.ts` | D1 tables: settings (the type `Saved` lists all of them), events, observations, decisions |
+| `store.ts` | D1 tables: settings (the type `Saved` lists all of them), events, observations, decisions; the files in `worker/migrations` make them |
 
 `worker/local/server.ts` runs the same Worker without Cloudflare. It uses [workerd](https://github.com/cloudflare/workerd), Cloudflare's open-source runtime, and keeps the database in a folder. [Miniflare](https://github.com/cloudflare/workers-sdk/tree/main/packages/miniflare) starts it; its version is fixed in `worker/package.json`. `worker/local/robot.ts` is its line to the robot. It is outside the Worker, because a Worker cannot send the kind of messages (UDP) that the robot understands. The robot's key stays in this part and does not get into the Worker. `worker/scripts/connection.ts` changes the way to the robot.
 

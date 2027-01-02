@@ -23,13 +23,13 @@ import {
   getSlot,
   lastEventOfKind,
   lastObservationBefore,
+  moveSlot,
   observationsBetween,
   observationsSince,
   observationWithArea,
   prune,
   putClaimed,
   putSetting,
-  reclaimSlot,
   releaseStart,
   sawStatusSince,
   type SlotOutcome,
@@ -118,7 +118,7 @@ const PENDING_START_GIVE_UP_MS = 20 * 60_000;
 /** On top of the time a start is checked for: reading the robot, changing its settings, slow answers. */
 const START_IN_PROGRESS_EXTRA_MS = 60_000;
 const ERROR_EVENT_REPEAT_MS = 6 * 3_600_000;
-const SLOT_MAX_ERRORS = 3;
+const SLOT_MAX_TRIES = 3;
 
 // ---- remembering what a start changed ----
 
@@ -539,33 +539,23 @@ export async function lastPlaceIsDock(db: D1Database, atMs: number, live: JobMar
 
 /** Records the slot's outcome; a slot left for retry is taken over. Returns false if another run decided first. */
 async function decide(db: D1Database, slot: Slot, existing: SlotRow | null, outcome: SlotOutcome, detail: string | null, now: number): Promise<boolean> {
-  if (existing?.outcome === "retry") {
-    if (!(await reclaimSlot(db, slot.key, "retry", outcome, now))) return false;
-    await updateSlot(db, slot.key, outcome, detail, now);
-    return true;
-  }
+  if (existing?.outcome === "retry") return moveSlot(db, existing, "retry", outcome, detail, now);
   return decideSlot(db, { key: slot.key, at_ms: slot.atMs, outcome, detail }, now);
 }
 
-const errorCount = (row: SlotRow | null) => Number.parseInt(row?.detail ?? "0", 10) || 0;
-
 /**
  * A run that claimed the slot ("starting") and was cut off before writing the outcome leaves the
- * row stuck. Once it is clearly over, the slot goes back to "retry" (counted as an error).
+ * row stuck. Once it is clearly over, the slot goes back to "retry" (counted as a failed try).
  */
 async function takeOverStuckStart(db: D1Database, slot: Slot, existing: SlotRow, deps: TickDeps): Promise<SlotRow | null> {
   const now = deps.now();
   if (now - existing.decided_ms < Math.max(2 * deps.startTimeoutMs, 4 * 60_000)) return existing;
   if (await getSetting(db, "pending_start")) return existing; // the start went out and is being followed up
-  if (!(await reclaimSlot(db, slot.key, "starting", "retry", now))) return await getSlot(db, slot.key);
-  const errors = errorCount(existing) + 1;
-  if (errors >= SLOT_MAX_ERRORS) {
-    await updateSlot(db, slot.key, "dry_error", "the attempts to start were cut off", now);
-    await addEvent(db, now, "auto_dry_failed", `The dry clean instead of the clean at ${slot.time} could not be started in the end: the attempts were cut off.`);
-    return await getSlot(db, slot.key);
-  }
-  await updateSlot(db, slot.key, "retry", String(errors), now);
-  return { ...existing, outcome: "retry", detail: String(errors), decided_ms: now };
+  const tries = existing.tries + 1;
+  const over = tries >= SLOT_MAX_TRIES;
+  const moved = await moveSlot(db, { ...existing, tries }, "starting", over ? "dry_error" : "retry", over ? "the attempts to start were cut off" : "the last attempt to start was cut off", now);
+  if (moved && over) await addEvent(db, now, "auto_dry_failed", `The dry clean instead of the clean at ${slot.time} could not be started in the end: the attempts were cut off.`);
+  return getSlot(db, slot.key);
 }
 
 async function readSlotFacts(db: D1Database, s: RobotState, cfg: AutoDryConfig, slot: Slot, triedBefore: boolean, now: number): Promise<SlotFacts> {
@@ -599,11 +589,11 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   const req: StartRequest = { mode: 1, ...(cfg.suction ? { suction: cfg.suction } : {}) };
   /** Nothing reached the robot: try again on a later tick, a few times. */
   const retryLater = async (why: string, steps?: string[]) => {
-    const errors = (existing?.outcome === "retry" ? errorCount(existing) : 0) + 1;
-    const more = errors < SLOT_MAX_ERRORS && !signs.lastCheck;
+    const tries = (existing?.tries ?? 0) + 1;
+    const more = tries < SLOT_MAX_TRIES && !signs.lastCheck;
     const reason = why.replace(/\.$/, "");
     // Not "starting" any more: the automation was turned off meanwhile (endRetries), so there is no other try to promise.
-    const later = more && (await reclaimSlot(db, slot.key, "starting", "retry", deps.now(), String(errors)));
+    const later = more && (await moveSlot(db, { key: slot.key, tries }, "starting", "retry", reason, deps.now()));
     if (!more) await updateSlot(db, slot.key, "dry_error", reason, deps.now());
     await addEvent(
       db,
