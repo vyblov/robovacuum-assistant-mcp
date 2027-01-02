@@ -485,7 +485,6 @@ describe("mop commands of the dock", () => {
     clock.advance(5 * MIN);
     await tick(); // cleaning
     await command("stop");
-    robot.status = 1;
     robot.log = [];
     for (const c of ["wash_mop", "dry_mop", "empty_dust"]) {
       const { data } = await command(c);

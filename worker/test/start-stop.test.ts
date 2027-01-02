@@ -754,7 +754,7 @@ describe("a stop that overtakes the start command", () => {
     expect((await start({ mode: "wet" })).result).toBe("cancelled");
     expect(second!.result).toBe("busy");
     expect(robot.log).toEqual(["action 2.2 []", "action 2.1 []", "action 2.2 []"]);
-    expect(robot.status).toBe(2);
+    expect(robot.status).toBe(1);
   });
 
   it("nothing is sent again after a newer start of the owner that went out", async () => {
