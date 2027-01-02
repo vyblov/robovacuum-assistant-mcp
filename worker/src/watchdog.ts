@@ -10,7 +10,7 @@
 // robot sat on the dock the whole time since the scheduled time.
 import { forModel, isUnfamiliar, SLEEPING } from "./models.ts";
 import { damagedLogin, itemOk, type MiotClient } from "./session.ts";
-import { type AutoDryConfig, dueSlots, getConfig, type Slot } from "./schedule.ts";
+import { type AutoDryConfig, dueSlots, getConfig, type Slot, unconfirmedChangeMs } from "./schedule.ts";
 import { ASKS_HISTORY, AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSigns, slotSigns } from "./slot.ts";
 import {
   addEvent,
@@ -195,6 +195,8 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
     if (earlier && res.status !== null) await putClaimed(db, id, "pending_start", { ...earlier, unclear: true }, now);
     return;
   }
+  // Nothing was sent, because the robot or the dock is busy, maybe with the start before this one: that stays under watch.
+  if (res.outcome === "busy" && !retry) return;
   const p: PendingStart = {
     req,
     requestedMs: now,
@@ -348,6 +350,12 @@ async function noteSchedule(db: D1Database, now: number, s: RobotState, cfg: Aut
 
 // ---- unfinished work ----
 
+/** What speaks against the automation's own start now, though it did not at the first try (RULES in slot.ts). The rest of those rules handlePendingStart checks itself. */
+async function newObstacle(db: D1Database, s: RobotState, cfg: AutoDryConfig, slotMs: number): Promise<string | null> {
+  if (s.dndActive === true && (await lastObservationBefore(db, slotMs + 1, []))?.dnd !== true) return "quiet hours have begun";
+  return (await unconfirmedChangeMs(db, cfg)) === null ? null : "the schedule in the robot itself has changed";
+}
+
 /** Returns true when it sent a command (the tick then stops: its robot state is out of date). */
 async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotState, cfg: AutoDryConfig, deps: TickDeps): Promise<boolean> {
   const p = await getSetting(db, "pending_start");
@@ -408,6 +416,11 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   if (!isIn(s.status, DOCKED_IDLE) && !pausedNeverMoved) return false;
   if (p.req.rooms?.length && p.req.mapUid !== undefined && (await readRooms(client)).mapUid !== p.req.mapUid) {
     await end("start_failed", `The robot did not start (${p.label}), and the map has changed since then: the same room numbers may mean other rooms. It was not started again.`);
+    return false;
+  }
+  const against = p.slotMs === undefined ? null : await newObstacle(db, s, cfg, p.slotMs);
+  if (against) {
+    await end("start_failed", `The robot did not start (${p.label}), and ${against} since then. It was not started again.`, never);
     return false;
   }
   const res = await startAndRemember(db, client, async () => p, { ...timing(deps), allowPaused: pausedNeverMoved }, { ...p, attempts: p.attempts + 1 });
