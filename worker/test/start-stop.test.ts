@@ -1710,6 +1710,46 @@ describe("the cloud does not answer a start command", () => {
     expect(r.detail).toContain("The robot did not accept the command");
   });
 
+  describe("and the database fails at the question whether a stop came, right before the second command:", () => {
+    /** Two questions are asked at this moment: after the last look without a reaction (the wait goes on without an answer) and before the second command. */
+    const run = (fails: (asked: number) => boolean, after: "stopped" | null = null, lookedMs = 15_000) => {
+      const questions = { since: clock.t + lookedMs, asked: 0 }; // the first command gets 60 % of the 25 seconds
+      const cancelled = async () => {
+        if (!starts().length || clock.t < questions.since) return null;
+        if (fails(++questions.asked)) throw new Error("D1_ERROR");
+        return questions.asked > 2 ? after : null;
+      };
+      return startClean(robot, { mode: 1 }, { timeoutMs: 25_000, pollMs: 5_000, now: clock.now, sleep: clock.sleep, cancelled });
+    };
+    const askedBeforeTheSecond = (n: number) => n === 2;
+
+    it("the robot sets off after the first one: started, without a second command", async () => {
+      robot.wakeAfterPolls = 4;
+      const r = await run(askedBeforeTheSecond);
+      expect(r).toMatchObject({ outcome: "started", sent: true, progress: "running" });
+      expect(r.steps).toContain("no second command: the database did not answer, so a stop may have come meanwhile");
+      expect(starts()).toEqual(["action 2.1 []"]);
+    });
+
+    it("the robot does not move: the start was accepted and stays under watch", async () => {
+      robot.ignoreStarts = 9;
+      expect(await run(askedBeforeTheSecond)).toMatchObject({ outcome: "accepted", sent: true, progress: "none" });
+      expect(starts()).toHaveLength(1);
+    });
+
+    it("a stop had come: the next question finds it", async () => {
+      robot.ignoreStarts = 9;
+      expect(await run(askedBeforeTheSecond, "stopped")).toMatchObject({ outcome: "cancelled", sent: true });
+      expect(starts()).toHaveLength(1);
+    });
+
+    it("the first one was refused: nothing can run, so the error is told", async () => {
+      robot.refuseActions.add("2.1");
+      await expect(run(() => true, null, 0)).rejects.toThrow("D1_ERROR"); // a refused command is not looked after
+      expect(starts()).toHaveLength(1);
+    });
+  });
+
   it("only the second one got no answer: the first was accepted, so the start stays under watch", async () => {
     robot.ignoreStarts = 2;
     robot.unclearActions.set("2.4", "throw");

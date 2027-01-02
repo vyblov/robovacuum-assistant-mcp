@@ -489,14 +489,18 @@ async function sendAndWatch(client: MiotClient, baseline: Baseline, t: Timing, d
     check = await waitForStart(client, baseline, t, deadline, check);
   } else if (check.progress === "none" && t.now() < deadline) {
     // Also without a reaction: the owner may have stopped the robot before it was seen moving.
-    const why = (await t.cancelled?.()) ?? null;
+    const why = (await t.cancelled?.().catch((e) => {
+      // The first command may be running: an error here would read as if nothing had been sent.
+      if (mayRun(answer)) return "unknown" as const;
+      throw e;
+    })) ?? null;
     if (why === "stopped" && mayRun(answer)) return endedBy(recalledText());
-    if (why === "stopped" || (why && !arrived(answer))) return endedBy(CANCELLED_TEXT[why]);
-    if (why) {
+    if (why === "stopped" || (why === "off" && !arrived(answer))) return endedBy(CANCELLED_TEXT[why]);
+    if (why === "off") {
       off = true;
       steps.push("no second command: the automation was turned off");
-    } else if (!check.free) {
-      steps.push("no second command: the robot's state could not be read, or the dock was busy");
+    } else if (why || !check.free) {
+      steps.push(`no second command: ${why ? "the database did not answer, so a stop may have come meanwhile" : "the robot's state could not be read, or the dock was busy"}`);
       check = await waitForStart(client, baseline, t, deadline, check);
     } else {
       const again = await sendStart(client, second, steps);
@@ -588,8 +592,8 @@ type Log = Pick<StartResult, "steps" | "notApplied" | "modeChanged">;
  * Sets the mode, sends the start command and checks that the robot really started (any floor
  * status). If it did not react at all, tries the alternative command once (vacuum-only action for dry whole-home
  * cleans, piid-tagged room ids for room cleans). With `carpets: "avoid"` it starts only once the robot
- * shows the carpet settings. Throws when the robot or the database does not answer before the first start command, and
- * when the database does not answer right before the second one. No other error ends a start whose command is out.
+ * shows the carpet settings. Throws when the robot or the database does not answer before a command that the robot may
+ * act on. No error ends a start whose command is out.
  */
 export async function startClean(client: MiotClient, req: StartRequest, t: Timing): Promise<StartResult> {
   const profile = needProfile(client.model);
