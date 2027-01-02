@@ -8,7 +8,7 @@ import { CloudClient, type Seed } from "../src/session.ts";
 import { addEvent, type Alert, deleteSetting, getSetting, putSetting } from "../src/store.ts";
 import { runTick, type TickDeps, type TickReport } from "../src/watchdog.ts";
 import { b64, utf8 } from "../src/xiaomi.ts";
-import { Clock, dbWith, FakeRobot, mcpDeps, resetDb, saveConfig, tickDeps } from "./helpers.ts";
+import { Clock, dbWith, failingDb, FakeRobot, mcpDeps, resetDb, saveConfig, tickDeps } from "./helpers.ts";
 
 const ADDRESS = "https://ntfy.example/secret-topic";
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0); // the scheduled clean: 10:00 in Kyiv
@@ -206,17 +206,17 @@ describe("what needs the owner", () => {
     await saveConfig(env.DB, { ...DEFAULT_CONFIG, times: ["10:00"] }, 0);
   });
   /** One check and the message after it, as the timer does it. Returns what was sent for it. */
-  async function check(over: Partial<TickDeps> = {}): Promise<string[]> {
+  async function check(over: Partial<TickDeps> = {}, db = env.DB): Promise<string[]> {
     const before = sent.length;
-    const report = await runTick(env.DB, tickDeps(robot, clock, over));
+    const report = await runTick(db, tickDeps(robot, clock, over));
     expect(await alerts(clock.t, report)).toBeNull();
     clock.t += 5 * MIN;
     return sent.slice(before);
   }
   /** All checks up to `until`. */
-  async function checks(until: number): Promise<string[]> {
+  async function checks(until: number, db = env.DB): Promise<string[]> {
     const before = sent.length;
-    while (clock.t <= until) await check();
+    while (clock.t <= until) await check({}, db);
     return sent.slice(before);
   }
   const noAnswer = () => {
@@ -253,7 +253,8 @@ describe("what needs the owner", () => {
   it("dry: every try of the dry clean failed", async () => {
     for (const a of ["2.1", "2.4"]) robot.refuseActions.add(a);
     expect(await checks(AT_10 + 15 * MIN)).toEqual([ON]); // two tries, and a third one is promised
-    expect(await checks(AT_10 + 3 * HOUR)).toEqual([DRY]);
+    // The database fails for a moment when the line about the last one is written.
+    expect(await checks(AT_10 + 3 * HOUR, failingDb("INSERT INTO events"))).toEqual([DRY]);
   });
 
   it("dry: the robot took the start and then reported a fault", async () => {
@@ -266,6 +267,14 @@ describe("what needs the owner", () => {
     robot.ignoreStarts = 99;
     expect(await checks(AT_10 + 15 * MIN)).toEqual([]);
     expect(await checks(AT_10 + 3 * HOUR)).toEqual([DRY]);
+  });
+
+  it("dry: the same, and the database fails just when that is written down: the next check writes it", async () => {
+    await checks(AT_10);
+    robot.ignoreStarts = 99;
+    await checks(AT_10 + 10 * MIN);
+    expect(await checks(AT_10 + 3 * HOUR, failingDb("INSERT INTO events", { times: 2 }))).toEqual([DRY]);
+    expect((await env.DB.prepare("SELECT kind FROM events WHERE kind IN ('tick_error', 'start_failed') ORDER BY id").all()).results.map((e) => e.kind)).toEqual(["tick_error", "start_failed"]);
   });
 
   it("dry: the repeated start was refused", async () => {

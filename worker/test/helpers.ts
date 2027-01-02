@@ -52,6 +52,17 @@ export function hookedDb(around: <T>(ask: () => Promise<T>, sql: string) => Prom
   } as unknown as D1Database;
 }
 
+/** The database, where the first question with `sql` in its text fails, or the first `times`. `after`: once it is carried out; only the answer is lost. */
+export function failingDb(sql: string | RegExp, { times = 1, after = false } = {}): D1Database {
+  return hookedDb(async (ask, text) => {
+    const fails = (typeof sql === "string" ? text.includes(sql) : sql.test(text)) && times-- > 0;
+    if (fails && !after) throw new Error("D1_ERROR: storage is not available");
+    const answer = await ask();
+    if (fails) throw new Error("D1_ERROR: network connection lost");
+    return answer;
+  });
+}
+
 export async function resetDb(): Promise<void> {
   await env.DB.batch(["settings", "events", "observations", "slots", "auth_budget"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 }

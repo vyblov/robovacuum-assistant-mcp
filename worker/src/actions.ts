@@ -6,7 +6,7 @@ import { type AutoDryConfig, changeConfig, getConfig, markAddedSlots } from "./s
 import { haltAfter, haltResult, seeHalt } from "./halt.ts";
 import { clientFromEnv, type MiotClient } from "./session.ts";
 import { type JobMark, type StartRequest, stoppedByHand } from "./start.ts";
-import { addEvent, cancelSlotRetry, cancelStart, endHalt, getSetting, type Halt, startWaits } from "./store.ts";
+import { addEvent, cancelSlotRetry, cancelStart, endHalt, getSetting, type Halt, startWaits, twice } from "./store.ts";
 import { normalizeTime } from "./time.ts";
 import {
   type CleanMode,
@@ -165,7 +165,7 @@ export async function startCleaning(db: D1Database, deps: Deps, { mode, rooms, r
         : undefined,
     not_applied: res.notApplied.length ? res.notApplied : undefined,
     mode_will_be_restored: res.modeChanged && res.previousMode !== null ? MODE_TEXT[res.previousMode] : null,
-    restore_after_clean: await describeRestore(db),
+    restore_after_clean: await twice(() => describeRestore(db)).catch(() => null), // the robot may be cleaning: no error may hide that
     steps: res.steps,
     model_note: untestedNote(profile) ?? undefined,
     /** For the panel, which has its own words for what `detail` says. */
@@ -200,12 +200,18 @@ async function noteStop(db: D1Database, now: number, halt: Pick<Halt, "id" | "co
 
 const STOP_NOT_NOTED = "The program could not save this stop, so it may still start the robot again by itself: look at the robot in a few minutes.";
 
+const withDot = (text: string) => text.replace(/\.?$/, ".");
+
 export async function runCommand(db: D1Database, deps: Deps, command: Command): Promise<CommandResult> {
-  const client = await need(deps);
+  const halt = command === "stop" || command === "dock" || command === "pause" ? { id: crypto.randomUUID() as string | null, command } : null;
+  // The login is in the database, so without an answer from it nothing can go out.
+  const client = await twice(() => need(deps)).catch((e: Error) => {
+    if (!halt) throw e;
+    throw new Error(`${withDot(e.message)} The command "${COMMAND_TEXT[halt.command]}" was not sent: use the button on the robot or the Mi Home app.`, { cause: e });
+  });
   // In the no-water error the kept history tells whether the robot is on the dock.
   const dockBefore = (live: JobMark) => lastPlaceIsDock(db, deps.now(), live);
   if (command === "empty_dust") return emptyDust(client, dockBefore);
-  const halt = command === "stop" || command === "dock" || command === "pause" ? { id: crypto.randomUUID() as string | null, command } : null;
   /** See noteStop. */
   let starting: boolean | null = false;
   const note = async () => {
@@ -226,8 +232,9 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
   }
   // A stop or dock also cancels a start that is being checked now or that the Worker was still going to re-send.
   if (halt) await note();
-  // Without the database "resume" goes out as well, like the stop.
-  if (command === "resume" && !(await endHalt(db, deps.now()).catch(() => true))) {
+  /** Null without the database: "resume" goes out as well then, like the stop. */
+  const ended = command === "resume" ? await twice(() => endHalt(db, deps.now())).catch(() => null) : null;
+  if (ended === false) {
     return { ok: false, detail: 'The stop is just being sent once more. Say "resume" again in a few seconds.' };
   }
   try {
@@ -237,7 +244,8 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
     if (command === "resume") {
       // A stop may overtake it on its way through the cloud, like a start. Without an answer it may have arrived all the same.
       const sent = await sending.catch(() => null);
-      const recalled = !sent || sent.ok || sent.unconfirmed ? await haltAfter(db, client, deps.now, '"resume"') : null;
+      // Not when the last stop could not be marked as over: nobody can tell then whether it is an old one.
+      const recalled = ended && (!sent || sent.ok || sent.unconfirmed) ? await haltAfter(db, client, deps.now, '"resume"') : null;
       if (recalled) return { ok: false, newer: true, detail: `${recalled.detail} If the robot goes on all the same, say "stop" again.` };
     }
     const res = await sending;
@@ -251,7 +259,7 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
     if (!halt && !unsaved) throw e;
     // The cloud or the login: the owner still has to be able to stop the robot.
     const arrived = halt ? ` The command "${COMMAND_TEXT[halt.command]}" may not have arrived: use the button on the robot or the Mi Home app.` : "";
-    throw new Error(`${(e as Error).message.replace(/\.?$/, ".")}${arrived}${unsaved}`, { cause: e });
+    throw new Error(`${withDot((e as Error).message)}${arrived}${unsaved}`, { cause: e });
   }
 }
 

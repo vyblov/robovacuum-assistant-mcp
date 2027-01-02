@@ -97,6 +97,9 @@ const EVENTS_KEEP_MS = 90 * 86_400_000;
 const OBSERVATIONS_KEEP_MS = 3 * 86_400_000;
 const SLOTS_KEEP_MS = 30 * 86_400_000;
 
+/** Once more, if the first try fails: a database that fails for a moment must not decide what happens to the robot. */
+export const twice = <T>(work: () => Promise<T>): Promise<T> => work().catch(work);
+
 /** A setting and when it was last written, or null. */
 export async function getSettingRow<K extends keyof Saved>(db: D1Database, key: K): Promise<{ value: Saved[K]; updatedMs: number } | null> {
   const row = await db.prepare("SELECT value, updated_ms FROM settings WHERE key = ?").bind(key).first<{ value: string; updated_ms: number }>();
@@ -142,15 +145,23 @@ export async function changeSetting<K extends keyof Saved>(db: D1Database, key: 
   throw new Error("Nothing was saved, because other changes came at the same moment. Try again.");
 }
 
+const settingDelete = (db: D1Database, key: keyof Saved) => db.prepare("DELETE FROM settings WHERE key = ?").bind(key);
+
 export async function deleteSetting(db: D1Database, key: keyof Saved): Promise<void> {
-  await db.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
+  await settingDelete(db, key).run();
 }
 
-export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: Record<string, unknown> & { alert?: Alert }): Promise<void> {
-  await db
-    .prepare("INSERT INTO events (at_ms, kind, message, data) VALUES (?, ?, ?, ?)")
-    .bind(now, kind, message, data === undefined ? null : JSON.stringify(data))
-    .run();
+type EventData = Record<string, unknown> & { alert?: Alert };
+const eventWrite = (db: D1Database, now: number, kind: string, message: string, data?: EventData) =>
+  db.prepare("INSERT INTO events (at_ms, kind, message, data) VALUES (?, ?, ?, ?)").bind(now, kind, message, data === undefined ? null : JSON.stringify(data));
+
+export async function addEvent(db: D1Database, now: number, kind: string, message: string, data?: EventData): Promise<void> {
+  await twice(() => eventWrite(db, now, kind, message, data).run()); // some of these lines go to the owner's phone
+}
+
+/** Deletes a setting and tells the history why, both or nothing: a line that needs the owner must not get lost when the database fails in between. */
+export async function endSetting(db: D1Database, key: keyof Saved, now: number, kind: string, message: string, data?: EventData): Promise<void> {
+  await db.batch([settingDelete(db, key), eventWrite(db, now, kind, message, data)]);
 }
 
 export async function recentEvents(db: D1Database, limit: number): Promise<EventRow[]> {
