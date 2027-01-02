@@ -413,7 +413,7 @@ export async function simpleCommand(client: MiotClient, command: SimpleCommand):
 
 // ---- the dock ----
 
-/** On the dock with the station free: idle, charging, charged, or drying the mop. */
+/** On the dock with the station free: idle (see DockState), charging, charged, or drying the mop. */
 export const DUST_OK = [...DOCKED_IDLE, 14] as const;
 /** On the dock, but the station is busy with the mop (pre-wash, washing). */
 const STATION_BUSY = [7, 12] as const;
@@ -422,11 +422,12 @@ const STATION_BUSY = [7, 12] as const;
 export type DockBefore = (live: JobMark) => Promise<boolean>;
 
 /**
- * The state a dock command is judged by. Error 15 with nothing but no-water faults (`waterError`) can be
- * a refused wet start on the dock, but also a job that ran out of water or was paused on the floor: it
- * counts as on the dock (`waterOnDock`) only when `dockBefore` says so. Any other error 15 never counts.
+ * The state a dock command is judged by. Two of them do not tell where the robot is (`askHistory`): it is idle (1) on the
+ * dock, but also after a stop in the middle of a room; and error 15 with nothing but no-water faults can be a refused wet
+ * start on the dock, or a job that ran out of water on the floor. They count as on the dock (`onDock`) only when
+ * `dockBefore` says so. Any other error 15 never counts.
  */
-type DockState = { status: number; faults: number[] | null; waterError: boolean; waterOnDock: boolean; why: string };
+type DockState = { status: number; faults: number[] | null; askHistory: boolean; onDock: boolean; why: string };
 
 /** Null when the status does not read. */
 async function readDockState(client: MiotClient, dockBefore: DockBefore, waterCodes: readonly number[]): Promise<DockState | null> {
@@ -437,14 +438,15 @@ async function readDockState(client: MiotClient, dockBefore: DockBefore, waterCo
   const faults = parseFaultIds(valueOf(r, P.faultIds));
   const waterError = status === 15 && !!faults && faults.length > 0 && faults.every((f) => waterCodes.includes(f));
   const area = num(valueOf(r, P.area));
-  const waterOnDock = waterError && (await dockBefore({ area: area === null ? null : Math.round(area) / 100, timeS: num(valueOf(r, P.time)) }));
+  const askHistory = status === 1 || waterError;
+  const onDock = askHistory && (await dockBefore({ area: area === null ? null : Math.round(area) / 100, timeS: num(valueOf(r, P.time)) }));
   const why = status === 15 && faults?.length ? ` (${faults.map(faultText).join(", ")})` : "";
-  return { status, faults, waterError, waterOnDock, why };
+  return { status, faults, askHistory, onDock, why };
 }
 
 const STATUS_UNREAD = "The robot's state could not be read, so the command was not sent. Try again in a minute.";
 const placeUnclear = (s: DockState) =>
-  `The robot reports an error${s.why}, and it is not clear whether it is on the dock: the saved states do not show it. The command was not sent.`;
+  `The robot ${s.status === 1 ? "is idle" : `reports an error${s.why}`}, and it is not clear whether it is on the dock: the saved states do not show it. The command was not sent.`;
 
 /**
  * Has the dock empty the robot's dust bin into its bag (action 2.18 start-dust-arrest). Sent only
@@ -462,8 +464,8 @@ export async function emptyDust(
   if (isIn(s.status, STATION_BUSY)) {
     return { ok: false, detail: `The dock is busy now (${statusText(s.status)}). The command was not sent: try when it has finished.` };
   }
-  if (s.waterError && !s.waterOnDock) return { ok: false, detail: placeUnclear(s) };
-  if (!s.waterError && !isIn(s.status, DUST_OK)) {
+  if (s.askHistory && !s.onDock) return { ok: false, detail: placeUnclear(s) };
+  if (!s.askHistory && !isIn(s.status, DUST_OK)) {
     return { ok: false, detail: `The dust bin is emptied only while the robot is on the dock. Now: ${statusText(s.status)}${s.why}. The command was not sent.` };
   }
   const a = await client.action(A.emptyDust.siid, A.emptyDust.aiid, []);
@@ -505,8 +507,8 @@ export async function mopCommand(
   if (command === "stop_dry" && s.status !== 14) return no("The mop is not being dried at the moment.");
   if (command === "wash_mop" || command === "dry_mop") {
     if (isIn(s.status, [...STATION_BUSY, 14])) return no("The dock is already working on the mop: wait until it finishes or stop it first.");
-    if (s.waterError && !s.waterOnDock) return { ok: false, detail: placeUnclear(s) };
-    if (!s.waterError && !isIn(s.status, DOCKED_IDLE)) return no("The mop can be washed and dried only while the robot is free and on the dock.");
+    if (s.askHistory && !s.onDock) return { ok: false, detail: placeUnclear(s) };
+    if (!s.askHistory && !isIn(s.status, DOCKED_IDLE)) return no("The mop can be washed and dried only while the robot is free and on the dock.");
   }
   await beforeSend?.();
   const a = await client.action(action.siid, action.aiid, []);

@@ -209,7 +209,7 @@ export async function runCommand(db: D1Database, deps: Deps, command: Command): 
     if (!halt) throw e;
     throw new Error(`${withDot(e.message)} The command "${COMMAND_TEXT[halt.command]}" was not sent: use the button on the robot or the Mi Home app.`, { cause: e });
   });
-  // In the no-water error the kept history tells whether the robot is on the dock.
+  // In the no-water error, and when the robot is idle, the kept history tells whether it is on the dock.
   const dockBefore = (live: JobMark) => lastPlaceIsDock(db, deps.now(), live);
   if (command === "empty_dust") return emptyDust(client, dockBefore);
   /** See noteStop. */

@@ -188,7 +188,7 @@ async function command(path: PostPath, body: never, env: Env, deps: Deps): Promi
 function can(s: RobotState, p: Profile, waits: boolean) {
   const is = (list: readonly number[]) => isIn(s.status, list);
   const cleaning = is(CLEANING);
-  // Error 15 with nothing but no-water faults may be a robot on its dock; the command finds out.
+  // An idle robot, and one in error 15 with nothing but no-water faults, may be on its dock; the command finds out.
   const maybeDocked = s.status === 15 && s.faults.length > 0 && s.faults.every((f) => DEFAULT_WATER_CODES.includes(f));
   const docked = is(DOCKED_IDLE) || maybeDocked;
   // Also when the status did not read or is not known to this program: the robot may be driving.

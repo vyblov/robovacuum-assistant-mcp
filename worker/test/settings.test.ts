@@ -446,7 +446,10 @@ describe("mop commands of the dock", () => {
   it("are sent only when the robot's state makes sense", async () => {
     for (const c of Object.keys(ID) as (keyof typeof ID)[]) {
       for (let status = 1; status <= 21; status++) {
+        await resetDb();
         robot = new FakeRobot();
+        await tick(); // the history shows it on the dock
+        clock.advance(5 * MIN);
         robot.status = status;
         const { data } = await command(c);
         const sent = (SENT[c] as readonly number[]).includes(status);
@@ -473,6 +476,22 @@ describe("mop commands of the dock", () => {
     robot.faults = [210060];
     robot.log = [];
     expect((await command("wash_mop")).data.detail).toContain("the dirty water tank is full");
+    expect(actions()).toEqual([]);
+  });
+
+  it("are not sent to a robot that was stopped in the middle of a room: it is idle there too", async () => {
+    await tick(); // on the dock
+    await start({ mode: "dry" });
+    clock.advance(5 * MIN);
+    await tick(); // cleaning
+    await command("stop");
+    robot.status = 1;
+    robot.log = [];
+    for (const c of ["wash_mop", "dry_mop", "empty_dust"]) {
+      const { data } = await command(c);
+      expect(data.ok, c).toBe(false);
+      expect(data.detail).toBe("The robot is idle, and it is not clear whether it is on the dock: the saved states do not show it. The command was not sent.");
+    }
     expect(actions()).toEqual([]);
   });
 

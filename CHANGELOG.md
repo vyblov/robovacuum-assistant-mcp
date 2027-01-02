@@ -23,6 +23,7 @@ What changed for somebody who runs the program. If an update needs a step by han
 - The mode and the other settings no longer go back while the robot stands on the floor in the middle of a clean with an error. Before, they did when its own water tank had run dry, and when it had left the dock between two checks.
 - The automation sends its dry clean a second time only if nothing speaks against it by then: not when quiet hours have begun meanwhile, or when the schedule in the robot has changed.
 - A start that is refused because the robot or the dock is busy no longer ends the watch over the start before it.
+- Emptying the dust bin, washing the mop and drying it are no longer sent to a robot that was stopped in the middle of a room. Its state there is "idle", as it can be on the dock; now the history decides.
 - New, and off until you set it up: [messages to your phone](docs/alerts.md) through ntfy or another address of yours, when something needs you. For example, the Xiaomi login has expired, neither the scheduled clean nor the dry one started, or the robot has not been reached for an hour.
 
 ## 0.1.0
