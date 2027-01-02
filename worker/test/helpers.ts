@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { expect } from "vitest";
 import { type Deps, handleMcp } from "../src/mcp.ts";
+import { type AutoDryConfig, changeConfig } from "../src/schedule.ts";
 import type { MiotClient } from "../src/session.ts";
 import { runTick, type TickDeps } from "../src/watchdog.ts";
 
@@ -27,6 +28,11 @@ export function tickDeps(robot: MiotClient | null, clock: Clock, over: Partial<T
 
 export function mcpDeps(robot: MiotClient | null, clock: Clock, over: Partial<Deps> = {}): Deps {
   return { client: robot, now: clock.now, sleep: clock.sleep, tz: TZ, startTimeoutMs: 25_000, pollMs: 5_000, ...over };
+}
+
+/** Saves the settings whole, whatever was there before. The program itself changes only what the owner asked for. */
+export async function saveConfig(db: D1Database, config: AutoDryConfig, now: number): Promise<void> {
+  await changeConfig(db, now, () => config);
 }
 
 /** The database with `around` in the way of every question to it. */

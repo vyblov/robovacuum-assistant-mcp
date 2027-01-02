@@ -3,13 +3,13 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Command, runCommand, saveAutoDry, startCleaning } from "../src/actions.ts";
 import { SLEEPING } from "../src/models.ts";
-import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
+import { DEFAULT_CONFIG } from "../src/schedule.ts";
 import { claimStart, forgetRobot, getSetting, putSetting, releaseStart, startWaits, whyCancelled } from "../src/store.ts";
 import { startClean } from "../src/start.ts";
 import { FLOOR } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
 import { AuthError } from "../src/xiaomi.ts";
-import { callTool, Clock, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
+import { callTool, Clock, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, saveConfig, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, 10:00 in Kyiv: the scheduled wet clean.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);

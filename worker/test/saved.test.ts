@@ -3,9 +3,9 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type AutoDryArgs, saveAutoDry } from "../src/actions.ts";
 import { getAliases, setAlias } from "../src/rooms.ts";
-import { DEFAULT_CONFIG, getConfig, saveConfig } from "../src/schedule.ts";
+import { DEFAULT_CONFIG, getConfig } from "../src/schedule.ts";
 import { forgetRobot } from "../src/store.ts";
-import { callTool, Clock, FakeRobot, hookedDb, mcpDeps, resetDb } from "./helpers.ts";
+import { callTool, Clock, FakeRobot, hookedDb, mcpDeps, resetDb, saveConfig } from "./helpers.ts";
 
 const NOW = Date.UTC(2026, 11, 12, 8, 0);
 const MIN = 60_000;

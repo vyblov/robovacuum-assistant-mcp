@@ -85,11 +85,6 @@ export async function changeConfig(db: D1Database, now: number, change: (before:
   return { before, config };
 }
 
-/** Saves them whole, whatever was there before. The program itself changes only what the owner asked for; the tests begin with this. */
-export async function saveConfig(db: D1Database, config: AutoDryConfig, now: number): Promise<void> {
-  await changeConfig(db, now, () => config);
-}
-
 export const pairKey = (weekday: number, time: string) => `${weekday}@${time}`;
 
 /** addedMs for new settings: pairs that already existed keep their time, new ones get `now`. */
