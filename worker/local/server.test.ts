@@ -1,6 +1,6 @@
 // Starts the real program (workerd, database, storage) in a temporary folder. Run: npm run test:local
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -331,16 +331,19 @@ test("takes over a login with the direct way while it runs, and controls the rob
   assert.ok(!lines.join("\n").includes(TOKEN));
 });
 
-test("a start that fails ends, and does not keep the process alive", () => {
+test("a start that fails ends, and does not keep the process alive", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "robovacuum-assistant-"));
   const code = `
     const { settingsFrom, start } = await import(${JSON.stringify(new URL("./server.ts", import.meta.url).href)});
     await start({ ...settingsFrom({ ROBOVACUUM_DATA: ${JSON.stringify(dir)}, TIMEZONE: "Europe/Kyiv" }), port: 0 }).catch((e) => console.log("failed:", e.message));`;
   // Node.js itself in the place of workerd: it ends at once with an error, as workerd does on a computer without trusted certificates.
-  const r = spawnSync(process.execPath, ["--input-type=module", "--eval", code], { encoding: "utf8", timeout: 30_000, env: { ...process.env, MINIFLARE_WORKERD_PATH: process.execPath } });
+  // Not spawnSync: that stops this process too, for longer than its server keeps a connection open, and the next request would find it closed.
+  const r = await new Promise<{ error: Error | null; stdout: string; stderr: string }>((done) =>
+    execFile(process.execPath, ["--input-type=module", "--eval", code], { timeout: 30_000, env: { ...process.env, MINIFLARE_WORKERD_PATH: process.execPath } }, (error, stdout, stderr) => done({ error, stdout, stderr })),
+  );
   rmSync(dir, { recursive: true, force: true });
   assert.match(r.stdout, /failed: /, r.stderr);
-  assert.equal(r.status, 0, `signal: ${r.signal}`);
+  assert.equal(r.error, null);
 });
 
 test("the Worker gets the login without the robot's key", () => {
