@@ -331,8 +331,8 @@ async function noteSchedule(db: D1Database, now: number, s: RobotState, cfg: Aut
     confirmed
       ? "The schedule in the robot itself changed right after the automation settings were updated, so the time in them counts as confirmed. Check whether it matches the new schedule."
       : "The schedule in the robot itself changed. Check whether the time of the wet clean in the automation settings still matches it. Until you confirm it (set_auto_dry), no dry clean will start instead of a scheduled clean.",
-    // Without a time there is no dry clean that this could hold back.
-    { raw: s.scheduleRaw, previous: prev, alert: !confirmed && cfg.enabled && cfg.times.length ? "schedule" : undefined },
+    // Without a time there is no dry clean that this could hold back. Whether the times are confirmed is looked at when the message goes out.
+    { raw: s.scheduleRaw, previous: prev, alert: cfg.enabled && cfg.times.length ? "schedule" : undefined },
   );
 }
 
@@ -581,8 +581,8 @@ async function handleSlot(db: D1Database, client: MiotClient, s: RobotState, cfg
   if (decision === "wait") return false;
   if (decision === "start") return startInstead(db, client, facts, signs, existing, deps);
   const { outcome, detail, kind, message, data } = closingOf(decision, facts);
-  /** An earlier try did not go out, and now the robot cannot go any more. */
-  const gaveUp = facts.triedBefore && (decision === "not_on_dock" || decision === "quiet_hours");
+  /** An earlier try did not go out, and there is no other one: the robot cannot go any more, or the checks were missing until it was too late. */
+  const gaveUp = facts.triedBefore && (decision === "not_on_dock" || decision === "quiet_hours" || decision === "not_watched");
   if (await decide(db, slot, existing, outcome, detail, facts.now)) await addEvent(db, facts.now, kind, message, gaveUp ? { ...data, alert: "dry" } : data);
   return false;
 }

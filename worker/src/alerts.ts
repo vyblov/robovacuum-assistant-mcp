@@ -7,8 +7,9 @@
 //
 // What a message can come from: a history line with `alert` in its data, the last check, or the time the robot is away.
 import { APP_NAME } from "./name.ts";
+import { getConfig, unconfirmedChangeMs } from "./schedule.ts";
 import { MAX_GAP_MS } from "./slot.ts";
-import { type Alert, getSettings } from "./store.ts";
+import { type Alert, changeSetting, getSettings } from "./store.ts";
 import type { TickReport } from "./watchdog.ts";
 import { b64, type FetchFn, utf8 } from "./xiaomi.ts";
 
@@ -20,15 +21,15 @@ const TEXT: Record<Message, readonly [en: string, uk: string]> = {
   login: ["The Xiaomi login has expired. Sign in again on your computer with a new QR code.", "Вхід у Xiaomi закінчився. Увійдіть на комп'ютері ще раз за новим QR-кодом."],
   dry: ["A scheduled clean did not start, and neither did the dry clean instead of it. The history in the panel says why.", "Прибирання за розкладом не почалося, і сухе замість нього теж. Причина є в історії в панелі."],
   moving: ["An automatic clean was stopped just as it was starting, so the robot may still set off. If it cleans, press Stop again.", "Автоматичне прибирання зупинили саме тоді, коли воно починалося, тож робот ще може поїхати. Якщо він прибирає, натисніть «Стоп» ще раз."],
-  schedule: ["The schedule in the robot has changed. Check the times in the panel and press Save: until then no dry clean starts by itself.", "Розклад у роботі змінився. Перевірте час у панелі й натисніть «Зберегти»: доти сухе прибирання саме не запуститься."],
+  schedule: ["The schedule in the robot has changed. Check the times in the panel and press Save: until then no dry clean starts by itself.", "Розклад у самому роботі змінився. Перевірте час у панелі й натисніть «Зберегти»: доти сухе прибирання саме не запуститься."],
   check: ["The automatic check does not work: the same error came twice in a row. The history in the panel names it.", "Автоматична перевірка не працює: та сама помилка двічі поспіль. Вона є в історії в панелі."],
   away: ["The robot has not been reached for an hour. Until it is, no dry clean starts by itself. The panel says more.", "З роботом немає зв'язку вже годину. Доки його немає, сухе прибирання саме не запуститься. Докладніше в панелі."],
   back: ["The robot can be reached again.", "Зв'язок із роботом знову є."],
 };
 
 const HOUR = 3_600_000;
-/** The same message at most once a day. */
-const AGAIN_MS = 24 * HOUR;
+/** The same message about once a day at most. Not 24 hours, because tomorrow's clean may be looked at some minutes earlier than today's. */
+const AGAIN_MS = 20 * HOUR;
 /** One request and no more: the check is over by now, but at home the next one waits for this. */
 const TIMEOUT_MS = 10_000;
 
@@ -70,19 +71,21 @@ async function post(url: string, body: string, doFetch: FetchFn): Promise<string
     void res.body?.cancel().catch(() => {});
     return res.ok ? null : `the server answered HTTP ${res.status}`;
   } catch {
-    return "the server did not answer";
+    return "the server could not be reached (a wrong name, a certificate that is not accepted, or no answer within 10 seconds)";
   }
 }
 
 /** Writes the state, unless another run has written it since it was read (`before`). Returns whether it did. */
 async function save(db: D1Database, before: AlertState | undefined, after: AlertState, now: number): Promise<boolean> {
-  const [was, value] = [before && JSON.stringify(before), JSON.stringify(after)];
-  if (was === value) return true;
-  const res = await (was === undefined
-    ? db.prepare("INSERT OR IGNORE INTO settings (key, value, updated_ms) VALUES ('alerts', ?, ?)").bind(value, now)
-    : db.prepare("UPDATE settings SET value = ?, updated_ms = ? WHERE key = 'alerts' AND value = ?").bind(value, now, was)
-  ).run();
-  return (res.meta.changes ?? 0) > 0;
+  const was = JSON.stringify(before);
+  let mine = true;
+  if (was !== JSON.stringify(after)) {
+    await changeSetting(db, "alerts", now, (row) => {
+      mine = JSON.stringify(row?.value) === was;
+      return mine ? after : (row?.value ?? after);
+    });
+  }
+  return mine;
 }
 
 /**
@@ -100,11 +103,12 @@ export async function sendAlerts(db: D1Database, url: string, language: string |
   const failed = report.ok ? undefined : { atMs: now, error: report.error ?? "" };
 
   const next: AlertState = { address, upto: last.upto, sent: { ...last.sent }, away: last.away, failed };
-  const news: Message[] = [];
-  const tell = (m: Message) => {
-    if (now - (next.sent[m] ?? -Infinity) < AGAIN_MS) return false;
+  const news = new Set<Message>();
+  /** `another`: the last case was settled, so this one is news at once. */
+  const tell = (m: Message, another = false) => {
+    if (!another && now - (next.sent[m] ?? -Infinity) < AGAIN_MS) return false;
     next.sent[m] = now;
-    news.push(m);
+    news.add(m);
     return true;
   };
   if (last.sent.on === undefined) tell("on");
@@ -114,17 +118,21 @@ export async function sendAlerts(db: D1Database, url: string, language: string |
     .all<{ id: number; alert: Alert | null }>();
   for (const { id, alert } of results) {
     next.upto = id;
-    if (alert) tell(alert);
+    if (alert === "schedule") {
+      const config = await getConfig(db);
+      // Not if the owner has confirmed the times by now: the message could not get through before, and nothing waits any more.
+      if ((await unconfirmedChangeMs(db, config)) !== null) tell(alert, config.timesConfirmedMs > (next.sent.schedule ?? 0));
+    } else if (alert) tell(alert, alert === "login"); // a login that expires has worked until then
   }
   if (report.broken && before?.error === report.error) tell("check");
   // An expired login keeps the robot away too, and was told already.
   if (trouble && !next.away && before && now - trouble.sinceMs >= HOUR && (next.sent.login ?? 0) < trouble.sinceMs && tell("away")) next.away = true;
   if (!trouble && next.away) {
     next.away = undefined;
-    news.push("back"); // always: the owner waits for it
+    news.add("back"); // always: the owner waits for it
   }
 
-  if (!news.length) {
+  if (!news.size) {
     await save(db, read, next, now);
     return null;
   }
@@ -132,12 +140,7 @@ export async function sendAlerts(db: D1Database, url: string, language: string |
   const sending: AlertState = { ...old, busyUntil: now + 2 * TIMEOUT_MS };
   if (!(await save(db, read, sending, now))) return null; // another run was faster
   const uk = language?.trim().toLowerCase() === "uk";
-  const problem = await post(url, news.map((m) => TEXT[m][uk ? 1 : 0]).join("\n"), doFetch);
+  const problem = await post(url, [...news].map((m) => TEXT[m][uk ? 1 : 0]).join("\n"), doFetch);
   await save(db, sending, problem ? old : next, now);
   return problem && `${problem}. The next check tries again`;
-}
-
-/** While there is no address nothing is remembered: what happens meanwhile is no news when it is set again. */
-export async function forgetAlerts(db: D1Database): Promise<void> {
-  await db.prepare("DELETE FROM settings WHERE key = 'alerts'").run();
 }

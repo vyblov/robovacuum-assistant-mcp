@@ -6,13 +6,13 @@ The program can send a short message to your phone when something needs you. Thi
 |---|---|
 | Alerts are on | The address works. It comes once, at the first check after you set or changed the address. |
 | The Xiaomi login has expired | Sign in again with a new QR code: [what to run](../README.md#set-up). |
-| A scheduled clean did not start, and neither did the dry clean instead of it | Every try failed, or the robot took the command and never moved. |
+| A scheduled clean did not start, and neither did the dry clean instead of it | Every try failed, there was no other chance after a try that failed, or the robot took the command and never moved. |
 | An automatic clean was stopped just as it was starting | The start had gone out already, so the robot may still set off. Look at it. |
 | The schedule in the robot has changed | No dry clean starts by itself until you check the times in the panel and press Save. |
 | The automatic check does not work | The same error came in two checks in a row. |
 | The robot has not been reached for an hour | And later, when it is there again: The robot can be reached again. |
 
-The same message comes at most once a day. What happened exactly is in the history: in the panel, or ask Claude or ChatGPT.
+The same message comes at most once in 20 hours; a second case in that time is only in the history. Two are told again even then: a new login that expired too, and a schedule that changed once more after you had pressed Save. What happened exactly is in the history: in the panel, or ask Claude or ChatGPT.
 
 ## Set it up
 
@@ -38,6 +38,7 @@ To turn the messages off, run `npx wrangler secret delete ALERT_URL`; at home st
 
 - **Silence does not mean that all is well.** The messages come from the program itself. While the computer at home is off, asleep or without internet, or while Cloudflare does not work, nothing is sent.
 - There is no message when a dry clean started as it should, nor when the program decided not to start one, for example because the robot was not on its dock. The history says so.
+- If a try of the dry clean failed, and the program then did not run until three hours after the scheduled time, no message tells you that it came to nothing. The history has only the failed try.
 - A start that you gave yourself gets no message: you had the answer.
 - A message that does not get through is sent again at the next check, every 5 minutes until it does. ntfy.sh keeps it for 12 hours; a phone that is offline for longer does not get it.
 

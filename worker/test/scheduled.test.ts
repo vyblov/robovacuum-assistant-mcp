@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { RobotCall } from "../src/session.ts";
 import { getSetting, putSetting } from "../src/store.ts";
-import { FakeRobot, resetDb } from "./helpers.ts";
+import { dbWith, FakeRobot, resetDb } from "./helpers.ts";
 
 const MIN = 60_000;
 const LOGIN = JSON.stringify({
@@ -89,6 +89,13 @@ describe("messages to the phone", () => {
     expect(await getSetting(env.DB, "alerts")).toBeNull();
   });
 
+  it("break no check when they fail in the program itself, and the log does not repeat that error", async () => {
+    const DB = dbWith("$.alert", async () => Promise.reject(new Error(`no such column near ${ADDRESS}`)));
+    await expect(check({ ...atHome(new FakeRobot()), DB, ALERT_URL: ADDRESS })).resolves.toBeUndefined();
+    expect(said).toEqual(["No message to the phone: an error in the program or its database"]);
+    expect(posted).toEqual([]);
+  });
+
   it("that do not get through are named in the log, once and without the address", async () => {
     const robot = atHome(new FakeRobot());
     for (status of [429, 429, 0, 200, 200]) await check({ ...robot, ALERT_URL: ADDRESS });
@@ -97,7 +104,7 @@ describe("messages to the phone", () => {
     expect(posted).toHaveLength(4);
     expect(said).toEqual([
       "No message to the phone: the server answered HTTP 429. The next check tries again",
-      "No message to the phone: the server did not answer. The next check tries again",
+      "No message to the phone: the server could not be reached (a wrong name, a certificate that is not accepted, or no answer within 10 seconds). The next check tries again",
       "No message to the phone: ALERT_URL has to be an address with https:// (http:// only to a server in the home network), without a user name in it",
       "The check did not work: no Xiaomi session",
       "No message to the phone: ALERT_URL has to be an address with https://, without a user name in it",

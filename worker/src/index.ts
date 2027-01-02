@@ -9,7 +9,7 @@
 //                            owner's phone what needs the owner (alerts.ts), if an address for that is set
 import { env as workerEnv } from "cloudflare:workers";
 import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
-import { alertAddress, forgetAlerts, sendAlerts } from "./alerts.ts";
+import { alertAddress, sendAlerts } from "./alerts.ts";
 import { handleAuthorize, handleCallback, handleGoogleCallback, isAllowed, registrationAllowed } from "./auth.ts";
 import { burstRefused, DAILY_CAP_TEXT, dailyCapReached, tooMany, untilTomorrowS } from "./limits.ts";
 import { mcpApiHandler } from "./mcp.ts";
@@ -17,6 +17,7 @@ import { APP_NAME } from "./name.ts";
 import { handlePanel, isPanelPath } from "./panel.ts";
 import { finishSignIn, isPanelSignIn } from "./panel-session.ts";
 import { clientFromEnv } from "./session.ts";
+import { deleteSetting } from "./store.ts";
 import { runTick, type TickReport } from "./watchdog.ts";
 
 const pages: ExportedHandler<Cloudflare.Env> = {
@@ -101,7 +102,7 @@ function logProblem(part: keyof typeof lastProblem, what: string, why: string | 
 /** Returns what keeps the messages from the owner's phone, or null. */
 async function alertOwner(env: Cloudflare.Env, report: TickReport): Promise<string | null> {
   if (!env.ALERT_URL) {
-    await forgetAlerts(env.DB);
+    await deleteSetting(env.DB, "alerts"); // what happens while there is no address is no news when it is set again
     return null;
   }
   const to = alertAddress(env.ALERT_URL, env.RUNS_AT === "home");

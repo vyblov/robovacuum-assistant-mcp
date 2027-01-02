@@ -1,11 +1,11 @@
 // Messages to the owner's phone. No test sends one: `post` stands for the server behind ALERT_URL.
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runCommand, startCleaning } from "../src/actions.ts";
 import { alertAddress, sendAlerts } from "../src/alerts.ts";
-import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
+import { DEFAULT_CONFIG, getConfig, saveConfig } from "../src/schedule.ts";
 import { CloudClient, type Seed } from "../src/session.ts";
-import { addEvent, getSetting, putSetting } from "../src/store.ts";
+import { addEvent, type Alert, deleteSetting, getSetting, putSetting } from "../src/store.ts";
 import { runTick, type TickDeps, type TickReport } from "../src/watchdog.ts";
 import { b64, utf8 } from "../src/xiaomi.ts";
 import { Clock, dbWith, FakeRobot, mcpDeps, resetDb, tickDeps } from "./helpers.ts";
@@ -20,6 +20,8 @@ const DRY = "A scheduled clean did not start, and neither did the dry clean inst
 const CHECK = "The automatic check does not work: the same error came twice in a row. The history in the panel names it.";
 const AWAY = "The robot has not been reached for an hour. Until it is, no dry clean starts by itself. The panel says more.";
 const BACK = "The robot can be reached again.";
+const SCHEDULE = "The schedule in the robot has changed. Check the times in the panel and press Save: until then no dry clean starts by itself.";
+const NOT_REACHED = "the server could not be reached (a wrong name, a certificate that is not accepted, or no answer within 10 seconds)";
 const FINE: TickReport = { ok: true, status: 9, acted: false };
 
 /** The messages that got through. */
@@ -34,7 +36,8 @@ const post = async (url: unknown, init?: RequestInit) => {
   return res;
 };
 const alerts = (now: number, report = FINE, { url = ADDRESS, language, db = env.DB }: { url?: string; language?: string; db?: D1Database } = {}) => sendAlerts(db, url, language, report, now, post);
-const login = (at: number) => addEvent(env.DB, at, "relogin_required", "x", { alert: "login" });
+const line = (at: number, alert?: Alert) => addEvent(env.DB, at, "x", "In the end the robot did not start (dry clean: Kitchen).", { alert });
+const login = (at: number) => line(at, "login");
 
 beforeEach(async () => {
   await resetDb();
@@ -69,25 +72,38 @@ describe("sending", () => {
   });
 
   it("is one short request in plain text that follows no redirect and has an end", async () => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
     await alerts(1);
     await login(2);
-    await addEvent(env.DB, 2, "auto_dry_failed", "x", { alert: "dry" });
+    await line(2, "dry");
     await alerts(3);
     expect(asked).toHaveLength(2);
+    expect(limit.mock.calls).toEqual([[10_000], [10_000]]);
+    limit.mockRestore();
     expect(asked[1]).toEqual({ url: ADDRESS, init: { method: "POST", body: `${LOGIN}\n${DRY}`, headers: { Title: "RoboVacuum Assistant" }, redirect: "manual", signal: expect.any(AbortSignal) } });
   });
 
   it("says the same thing once a day at most, and nothing about a line without a mark", async () => {
     await alerts(0);
-    for (const h of [0, 1, 7, 23]) {
-      await login(h * HOUR);
-      await addEvent(env.DB, h * HOUR, "start_failed", "In the end the robot did not start (dry clean: Kitchen).", { steps: [] });
+    for (const h of [0, 1, 7, 19]) {
+      await line(h * HOUR, "dry");
+      await line(h * HOUR);
       await alerts(h * HOUR + 1);
     }
-    await alerts(24 * HOUR + 1); // the day is over, but what happened in it is old
-    expect(sent).toEqual([ON, LOGIN]);
-    await login(24 * HOUR);
-    await alerts(24 * HOUR + 1);
+    await alerts(24 * HOUR - 2 * MIN); // the day is over, but what happened in it is old
+    expect(sent).toEqual([ON, DRY]);
+    // The clean of the next day, and the check came a little earlier in it.
+    await line(24 * HOUR - MIN, "dry");
+    await alerts(24 * HOUR - MIN);
+    expect(sent).toEqual([ON, DRY, DRY]);
+  });
+
+  it("a login that expires once more is news on the same day too: it had worked in between", async () => {
+    await alerts(0);
+    for (const h of [1, 2]) {
+      await login(h * HOUR);
+      await alerts(h * HOUR);
+    }
     expect(sent).toEqual([ON, LOGIN, LOGIN]);
   });
 
@@ -95,13 +111,14 @@ describe("sending", () => {
     ["refuses for now", async () => new Response("slow down", { status: 429 }), "the server answered HTTP 429"],
     ["is broken", async () => new Response("x", { status: 503 }), "the server answered HTTP 503"],
     ["sends it elsewhere", async () => new Response(null, { status: 301, headers: { Location: "https://elsewhere.example" } }), "the server answered HTTP 301"],
-    ["does not answer", async () => Promise.reject(new Error(`no answer from ${ADDRESS}`)), "the server did not answer"],
+    ["does not answer", async () => Promise.reject(new Error(`no answer from ${ADDRESS}`)), NOT_REACHED],
   ] as const) {
     it(`a server that ${name}: the next check tries again, and nothing is lost`, async () => {
       const works = answer;
       answer = fails;
       expect(await alerts(0)).toBe(`${why}. The next check tries again`);
       await login(1);
+      await login(2); // and a second time before the first is told: one sentence says both
       expect(await alerts(5 * MIN)).toBe(`${why}. The next check tries again`);
       answer = works;
       expect(await alerts(10 * MIN)).toBeNull();
@@ -117,10 +134,10 @@ describe("sending", () => {
     // The second one comes after the first has read what there is to tell, then while the server has not answered yet.
     await alerts(2, FINE, { db: dbWith("UPDATE settings SET value", () => alerts(2)) });
     expect(sent).toEqual([ON, LOGIN]);
-    await addEvent(env.DB, 3, "auto_dry_failed", "x", { alert: "dry" });
+    await line(3, "dry");
     answer = async () => {
       answer = async () => new Response("ok");
-      await alerts(4);
+      await alerts(4 + 10_000); // so long the first one may wait for the server
       return new Response("ok");
     };
     await alerts(4);
@@ -141,6 +158,31 @@ describe("sending", () => {
       await alerts(0, FINE, { language });
     }
     expect(sent).toEqual([...Array<string>(2).fill("Сповіщення ввімкнено. Повідомлення приходить, лише коли потрібні ви."), ON, ON, ON]);
+  });
+
+  it("has every sentence in Ukrainian too", async () => {
+    const uk = { language: "uk" };
+    const failed = (error: string, broken?: true): TickReport => ({ ok: false, status: null, acted: false, error, broken });
+    await alerts(0, FINE, uk);
+    await putSetting(env.DB, "robot_schedule_changed_ms", 1, 1);
+    for (const alert of ["login", "dry", "moving", "schedule"] as const) await line(1, alert);
+    await alerts(1, failed("a", true), uk);
+    await alerts(2, failed("a", true), uk);
+    await putSetting(env.DB, "cloud_error", { message: "x", sinceMs: 3, lastEventMs: 3 }, 3);
+    await alerts(HOUR, failed("no answer"), uk);
+    await alerts(HOUR + 3, failed("no answer"), uk);
+    await deleteSetting(env.DB, "cloud_error");
+    await alerts(HOUR + 4, FINE, uk);
+    expect(sent.join("\n").split("\n")).toEqual([
+      "Сповіщення ввімкнено. Повідомлення приходить, лише коли потрібні ви.",
+      "Вхід у Xiaomi закінчився. Увійдіть на комп'ютері ще раз за новим QR-кодом.",
+      "Прибирання за розкладом не почалося, і сухе замість нього теж. Причина є в історії в панелі.",
+      "Автоматичне прибирання зупинили саме тоді, коли воно починалося, тож робот ще може поїхати. Якщо він прибирає, натисніть «Стоп» ще раз.",
+      "Розклад у самому роботі змінився. Перевірте час у панелі й натисніть «Зберегти»: доти сухе прибирання саме не запуститься.",
+      "Автоматична перевірка не працює: та сама помилка двічі поспіль. Вона є в історії в панелі.",
+      "З роботом немає зв'язку вже годину. Доки його немає, сухе прибирання саме не запуститься. Докладніше в панелі.",
+      "Зв'язок із роботом знову є.",
+    ]);
   });
 
   it("the address is not in the database", async () => {
@@ -261,6 +303,15 @@ describe("what needs the owner", () => {
     });
   }
 
+  it("dry: one try failed, and then the program did not run until it was too late to tell what the robot did", async () => {
+    await checks(AT_10 + 5 * MIN);
+    for (const a of ["2.1", "2.4"]) robot.refuseActions.add(a);
+    expect(await check()).toEqual([]);
+    clock.t = AT_10 + 2.5 * HOUR;
+    expect(await checks(AT_10 + 4 * HOUR)).toEqual([DRY]);
+    expect(await env.DB.prepare("SELECT outcome, detail FROM slots").first()).toEqual({ outcome: "skipped", detail: "no data" });
+  });
+
   it("dry: not when the owner turned the automation off between two tries", async () => {
     await checks(AT_10 + 5 * MIN);
     const setProps = robot.setProps.bind(robot);
@@ -312,10 +363,9 @@ describe("what needs the owner", () => {
   }
 
   it("schedule: the robot's own one changed, so the automation waits for the owner", async () => {
-    const CHANGED = "The schedule in the robot has changed. Check the times in the panel and press Save: until then no dry clean starts by itself.";
     await checks(AT_10 - 20 * MIN);
     robot.schedule = '{"changed":1}';
-    expect(await check()).toEqual([CHANGED]);
+    expect(await check()).toEqual([SCHEDULE]);
     // Nothing waits when the automation is off, has no times, or when the new times were saved just before.
     for (const config of [() => ({ enabled: false }), () => ({ times: [] }), () => ({ timesConfirmedMs: clock.t })]) {
       clock.t += 26 * HOUR; // the same message could come again
@@ -324,6 +374,33 @@ describe("what needs the owner", () => {
       robot.schedule += " ";
       expect(await check(), JSON.stringify(config())).toEqual([]);
     }
+  });
+
+  it("schedule: changed again on the same day, it is told again only if the owner had confirmed the first change", async () => {
+    const change = () => void (robot.schedule += " ");
+    const confirm = async () => saveConfig(env.DB, { ...(await getConfig(env.DB)), timesConfirmedMs: clock.t }, clock.t);
+    await check();
+    change();
+    expect(await check()).toEqual([SCHEDULE]);
+    change();
+    expect(await check()).toEqual([]); // the first message still says what to do
+    await confirm();
+    await checks(clock.t + 20 * MIN);
+    change();
+    expect(await check()).toEqual([SCHEDULE]);
+    // Confirmed before the message got through: nothing to say, and the next change is news.
+    await confirm();
+    await checks(clock.t + 20 * MIN);
+    change();
+    const works = answer;
+    answer = async () => new Response("x", { status: 503 });
+    await alerts(clock.t, await runTick(env.DB, tickDeps(robot, clock)));
+    answer = works;
+    clock.t += 5 * MIN;
+    await confirm();
+    expect(await checks(clock.t + 20 * MIN)).toEqual([]);
+    change();
+    expect(await check()).toEqual([SCHEDULE]);
   });
 
   it("check: the same error twice in a row, and not one that passes or changes", async () => {
@@ -363,6 +440,17 @@ describe("what needs the owner", () => {
     expect(await checks(clock.t + 2 * HOUR)).toEqual([]);
     robot.getProps = getProps;
     expect(await checks(clock.t + HOUR)).toEqual([]);
+  });
+
+  it("the robot is away, and the message does not get through at first: then at the first check that it can", async () => {
+    await alerts(0);
+    await putSetting(env.DB, "cloud_error", { message: "x", sinceMs: 1, lastEventMs: 1 }, 1);
+    const works = answer;
+    for (let m = 55; m <= 75; m += 5) {
+      answer = m < 75 ? async () => new Response("x", { status: 503 }) : works;
+      await alerts(m * MIN, { ok: false, status: null, acted: false, error: "no answer" });
+    }
+    expect(sent).toEqual([ON, AWAY]);
   });
 
   it("the computer slept for a night after a failed check: the first one of the morning is no alarm yet", async () => {
