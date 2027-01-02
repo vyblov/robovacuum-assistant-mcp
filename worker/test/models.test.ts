@@ -6,13 +6,13 @@ import { roomNamesFromMap } from "../src/map.ts";
 import { handleMcp } from "../src/mcp.ts";
 import { MODELS, STATUS_SETS } from "../src/models.generated.ts";
 import { forModel, isUnfamiliar, OTHER_STATUS, profileOf, VERIFIED } from "../src/models.ts";
-import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
+import { DEFAULT_CONFIG } from "../src/schedule.ts";
 import { CloudClient, readSeed, type Seed } from "../src/session.ts";
 import { addObservation, getSetting, putSetting } from "../src/store.ts";
 import { ACTIVE, BUSY, CONSUMABLE_IDS, DOCKED_IDLE, FLOOR, missingFunctions, STATUS_TEXT } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
 import { b64, utf8 } from "../src/xiaomi.ts";
-import { BASE, callTool, Clock, events, FakeRobot, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
+import { BASE, callTool, Clock, events, FakeRobot, mcpDeps, resetDb, saveConfig, tickDeps, ticksUntil } from "./helpers.ts";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 12, 14, 0);

@@ -1,11 +1,11 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_CONFIG, dueSlots, markAddedSlots, nextCheck, saveConfig } from "../src/schedule.ts";
+import { DEFAULT_CONFIG, dueSlots, markAddedSlots, nextCheck } from "../src/schedule.ts";
 import { getSetting, putSetting } from "../src/store.ts";
 import { homeZone, localToUtc } from "../src/time.ts";
 import { parseFaultIds } from "../src/vacuum.ts";
 import { lastPlaceIsDock, runTick } from "../src/watchdog.ts";
-import { Clock, callTool, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, TZ, tickDeps, ticksUntil } from "./helpers.ts";
+import { Clock, callTool, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, saveConfig, TZ, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, Kyiv is UTC+2. The owner's wet clean is scheduled at 10:00 local.
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0);

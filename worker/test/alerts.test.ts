@@ -3,12 +3,12 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runCommand, startCleaning } from "../src/actions.ts";
 import { alertAddress, sendAlerts } from "../src/alerts.ts";
-import { DEFAULT_CONFIG, getConfig, saveConfig } from "../src/schedule.ts";
+import { DEFAULT_CONFIG, getConfig } from "../src/schedule.ts";
 import { CloudClient, type Seed } from "../src/session.ts";
 import { addEvent, type Alert, deleteSetting, getSetting, putSetting } from "../src/store.ts";
 import { runTick, type TickDeps, type TickReport } from "../src/watchdog.ts";
 import { b64, utf8 } from "../src/xiaomi.ts";
-import { Clock, dbWith, FakeRobot, mcpDeps, resetDb, tickDeps } from "./helpers.ts";
+import { Clock, dbWith, FakeRobot, mcpDeps, resetDb, saveConfig, tickDeps } from "./helpers.ts";
 
 const ADDRESS = "https://ntfy.example/secret-topic";
 const AT_10 = Date.UTC(2026, 11, 12, 8, 0); // the scheduled clean: 10:00 in Kyiv
