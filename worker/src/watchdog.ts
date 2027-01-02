@@ -266,10 +266,13 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
       return res;
     }
     await twice(() => afterStart(db, id, res, what, t.now(), retry));
-    return (await twice(cancelled)) === "stopped" ? asCancelled(res) : res;
+    return (await twice(cancelled).catch(() => null)) === "stopped" ? asCancelled(res) : res; // saved by now: an error here changes nothing
   } catch (e) {
-    // Only saving it failed. An error would read as if nothing had been sent, and the automation would send it again.
-    if (out) return { ...out, detail: `${out.detail} This could not be saved (${(e as Error).message}), so the program may not check this start again: look at the robot.` };
+    // Only saving it failed. An error would read as if nothing had been sent, and the automation would send it again. That is right
+    // only for its own first start on which the robot did nothing: no saved start follows that one up, and the next check looks
+    // whether the robot has cleaned before it sends another.
+    const nobodyFollows = slotMs !== undefined && !retry && out?.outcome === "accepted" && out.progress === "none";
+    if (out && !nobodyFollows) return { ...out, detail: `${out.detail} This could not be saved (${(e as Error).message}), so the program may not check this start again: look at the robot.` };
     // After a stop nobody should try again because of an error.
     const why = await cancelled();
     if (why) {
@@ -616,7 +619,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   try {
     res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: signs.docked === "paused" });
   } catch (e) {
-    await retryLater((e as Error).message); // thrown only while nothing was sent that could run
+    await retryLater((e as Error).message); // nothing was sent that could run, or the robot did nothing on it and that could not be saved
     return true;
   }
   if (res.outcome === "cancelled") {

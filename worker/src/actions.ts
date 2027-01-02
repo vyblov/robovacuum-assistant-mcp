@@ -165,7 +165,7 @@ export async function startCleaning(db: D1Database, deps: Deps, { mode, rooms, r
         : undefined,
     not_applied: res.notApplied.length ? res.notApplied : undefined,
     mode_will_be_restored: res.modeChanged && res.previousMode !== null ? MODE_TEXT[res.previousMode] : null,
-    restore_after_clean: await describeRestore(db),
+    restore_after_clean: await twice(() => describeRestore(db)).catch(() => null), // the robot may be cleaning: no error may hide that
     steps: res.steps,
     model_note: untestedNote(profile) ?? undefined,
     /** For the panel, which has its own words for what `detail` says. */
