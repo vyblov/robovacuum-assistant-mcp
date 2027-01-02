@@ -421,20 +421,22 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   return true;
 }
 
+/** The robot's own tank: it also runs dry in the middle of a room. What the dock lacks, the robot learns on the dock. */
+const OWN_TANK_EMPTY = 210024;
+
 /**
- * Error 15 can mean stuck on the floor mid-job. It counts as "at the dock" only when the live error
- * is "no water" alone, or the last status before the error (since `sinceMs`) was on the dock.
+ * Error 15 can mean stuck on the floor mid-job. It counts as "at the dock" only when nothing but the dock's water is
+ * missing, or when the history puts the robot there and the last-job mark does not show that it has left since.
  */
-async function errorAtDock(db: D1Database, s: RobotState, waterCodes: number[], sinceMs: number): Promise<boolean> {
-  if (!s.faultsFromLatched && s.faults.length > 0 && s.faults.every((f) => waterCodes.includes(f))) return true;
-  const before = (await observationsSince(db, sinceMs)).reverse().find((o) => o.status !== null && o.status !== 15);
-  return !!before && isIn(before.status, AT_DOCK);
+async function errorAtDock(db: D1Database, s: RobotState, waterCodes: number[], now: number): Promise<boolean> {
+  if (!s.faultsFromLatched && s.faults.some((f) => f !== OWN_TANK_EMPTY) && s.faults.every((f) => waterCodes.includes(f))) return true;
+  return lastPlaceIsDock(db, now, { area: s.areaM2, timeS: s.cleaningS });
 }
 
 /** Is the clean that changed the settings over, so that they may go back? A robot stuck in error on the floor may still go on after the owner frees it. */
-async function mayPutBack(db: D1Database, s: RobotState, cfg: AutoDryConfig, r: PendingRestore): Promise<boolean> {
+async function mayPutBack(db: D1Database, s: RobotState, cfg: AutoDryConfig, now: number): Promise<boolean> {
   if (isIn(s.status, ACTIVE) || s.status === null || isUnfamiliar(s.status)) return false;
-  return s.status !== 15 || errorAtDock(db, s, cfg.waterCodes, r.sinceMs);
+  return s.status !== 15 || errorAtDock(db, s, cfg.waterCodes, now);
 }
 
 /** `r`: the row as this tick read it; it is read again once the claim holds, and so is the robot. */
@@ -442,7 +444,7 @@ async function handlePendingRestore(db: D1Database, client: MiotClient, s: Robot
   if (!r) return;
   const now = deps.now();
   if (now - r.sinceMs < 3 * 60_000) return;
-  if (!(await mayPutBack(db, s, cfg, r))) return;
+  if (!(await mayPutBack(db, s, cfg, now))) return;
   const cleaned = await sawStatusSince(db, r.sinceMs, CLEANING);
   if (!cleaned && now - r.sinceMs < 15 * 60_000) return;
   // The same claim as for a start: one that begins now would read a setting just before it is put back.
@@ -454,7 +456,7 @@ async function handlePendingRestore(db: D1Database, client: MiotClient, s: Robot
     // One in the same mode changes nothing in the row, and one from Mi Home or the button never does. A look that fails is no
     // error of the check: the row stays for the next one.
     const fresh = await readState(client).catch(() => null);
-    if (fresh && (await mayPutBack(db, fresh, cfg, r))) await putBack(db, client, fresh, r, id, deps);
+    if (fresh && (await mayPutBack(db, fresh, cfg, now))) await putBack(db, client, fresh, r, id, deps);
   } finally {
     await releaseStart(db, id);
   }
