@@ -11,7 +11,7 @@
 import { forModel, isUnfamiliar, SLEEPING } from "./models.ts";
 import { damagedLogin, itemOk, type MiotClient } from "./session.ts";
 import { type AutoDryConfig, dueSlots, getConfig, type Slot } from "./schedule.ts";
-import { ASKS_HISTORY, AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSettings, type SlotSigns, slotSigns } from "./slot.ts";
+import { ASKS_HISTORY, AT_DOCK, closingOf, faultSince, jobEvidence, judge, markOf, MAX_GAP_MS, missedText, nowText, PLACE_UNKNOWN, type SlotFacts, type SlotSigns, slotSigns } from "./slot.ts";
 import {
   addEvent,
   addObservation,
@@ -34,7 +34,6 @@ import {
   sawStatusSince,
   type SlotOutcome,
   type SlotRow,
-  type StartInProgress,
   updateSlot,
   whyCancelled,
 } from "./store.ts";
@@ -161,7 +160,7 @@ export function restoreText(changed: ChangedSettings): string | null {
  * unless the owner changed the setting in between: then the owner's value is the one to come back to.
  */
 export async function rememberRestore(db: D1Database, previous: SettingValues, next: SettingValues, now: number): Promise<void> {
-  const row = await getSetting<PendingRestore>(db, "pending_restore");
+  const row = await getSetting(db, "pending_restore");
   const changed = changedSettings(row);
   const earlier = { ...row?.earlier };
   let any = false;
@@ -179,7 +178,7 @@ export async function rememberRestore(db: D1Database, previous: SettingValues, n
     if (own) earlier[k] = from;
     else delete earlier[k];
   }
-  if (any) await putSetting(db, "pending_restore", restoreRow(changed, { ...(Object.keys(earlier).length ? { earlier } : {}), sinceMs: now, failures: 0 }), now);
+  if (any) await putSetting(db, "pending_restore", restoreRow(changed, { ...(Object.keys(earlier).length ? { earlier } : {}), sinceMs: now, failures: 0 })!, now);
 }
 
 /**
@@ -189,7 +188,7 @@ export async function rememberRestore(db: D1Database, previous: SettingValues, n
 async function afterStart(db: D1Database, id: string, res: StartResult, { req, label, slotMs }: Plan, now: number, retry: PendingStart | null): Promise<void> {
   if (!res.sent && (res.status === null || isUnfamiliar(res.status))) {
     // Refused because the status was unclear: an earlier start stays under watch, but is not sent over such a status.
-    const earlier = await getSetting<PendingStart>(db, "pending_start");
+    const earlier = await getSetting(db, "pending_start");
     if (earlier && res.status !== null) await putClaimed(db, id, "pending_start", { ...earlier, unclear: true }, now);
     return;
   }
@@ -227,19 +226,19 @@ export async function startAndRemember(db: D1Database, client: MiotClient, plan:
   // The cron writes its own line about its starts.
   const stopAgain = async () => (await haltAfter(db, client, t.now, "the start", !retry && slotMs === undefined))?.again ?? null;
   if (!(await claimStart(db, { id, untilMs: t.now() + t.timeoutMs + START_IN_PROGRESS_EXTRA_MS }, t.now()))) {
-    if ((await getSetting<StartInProgress>(db, "start_in_progress"))?.halt) return { ...nothing, outcome: "busy", detail: "The clean was not started: the stop is just being sent once more. Try again in a few seconds." };
+    if ((await getSetting(db, "start_in_progress"))?.halt) return { ...nothing, outcome: "busy", detail: "The clean was not started: the stop is just being sent once more. Try again in a few seconds." };
     return { ...nothing, outcome: "busy", detail: 'The clean was not started: another start is being sent right now, and it is not clear yet whether the robot has moved, or the program is just putting settings back after a clean. Wait half a minute (up to two minutes if the automation is starting a dry clean) or say "stop" first.' };
   }
   try {
     if (retry) {
       // After the claim: a stop given before it has removed the saved start (another one may be saved since), a later one removes the claim.
-      const saved = await getSetting<PendingStart>(db, "pending_start");
+      const saved = await getSetting(db, "pending_start");
       if (saved?.requestedMs !== retry.requestedMs) return { ...nothing, outcome: "cancelled", detail: CANCELLED_TEXT.stopped };
       await putClaimed(db, id, "pending_start", retry, t.now());
     }
     const what = await plan();
     slotMs = what.slotMs;
-    const saved = await getSettings<{ pending_restore: PendingRestore; last_stop_ms: number }>(db, "pending_restore", "last_stop_ms");
+    const saved = await getSettings(db, "pending_restore", "last_stop_ms");
     // A stop that came after handleSlot had looked for one and before the claim.
     if (slotMs !== undefined && (saved.last_stop_ms ?? 0) >= slotMs) return { ...nothing, outcome: "cancelled", detail: CANCELLED_TEXT.stopped };
     const leftovers = changedSettings(saved.pending_restore ?? null);
@@ -281,10 +280,10 @@ function timing(deps: TickDeps): Timing {
 
 // ---- bookkeeping ----
 
-type CloudErrorNote = { message: string; sinceMs: number; lastEventMs: number };
+export type CloudErrorNote = { message: string; sinceMs: number; lastEventMs: number };
 
 async function noteError(db: D1Database, now: number, message: string): Promise<void> {
-  const prev = await getSetting<CloudErrorNote>(db, "cloud_error");
+  const prev = await getSetting(db, "cloud_error");
   const repeat = prev && prev.message === message && now - prev.lastEventMs < ERROR_EVENT_REPEAT_MS;
   if (!repeat) await addEvent(db, now, "cloud_error", message);
   await putSetting(db, "cloud_error", { message, sinceMs: prev?.sinceMs ?? now, lastEventMs: repeat ? prev!.lastEventMs : now }, now);
@@ -340,7 +339,7 @@ async function noteSchedule(db: D1Database, now: number, s: RobotState, cfg: Aut
 
 /** Returns true when it sent a command (the tick then stops: its robot state is out of date). */
 async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotState, cfg: AutoDryConfig, deps: TickDeps): Promise<boolean> {
-  const p = await getSetting<PendingStart>(db, "pending_start");
+  const p = await getSetting(db, "pending_start");
   if (!p) return false;
   const now = deps.now();
   if (isIn(s.status, FLOOR)) {
@@ -422,23 +421,30 @@ async function errorAtDock(db: D1Database, s: RobotState, waterCodes: number[], 
   return !!before && isIn(before.status, AT_DOCK);
 }
 
-/** `r`: the row as this tick read it; it is read again once the claim holds. */
+/** Is the clean that changed the settings over, so that they may go back? A robot stuck in error on the floor may still go on after the owner frees it. */
+async function mayPutBack(db: D1Database, s: RobotState, cfg: AutoDryConfig, r: PendingRestore): Promise<boolean> {
+  if (isIn(s.status, ACTIVE) || s.status === null || isUnfamiliar(s.status)) return false;
+  return s.status !== 15 || errorAtDock(db, s, cfg.waterCodes, r.sinceMs);
+}
+
+/** `r`: the row as this tick read it; it is read again once the claim holds, and so is the robot. */
 async function handlePendingRestore(db: D1Database, client: MiotClient, s: RobotState, cfg: AutoDryConfig, deps: TickDeps, r: PendingRestore | undefined): Promise<void> {
   if (!r) return;
   const now = deps.now();
   if (now - r.sinceMs < 3 * 60_000) return;
-  if (isIn(s.status, ACTIVE) || s.status === null || isUnfamiliar(s.status)) return;
-  // Stuck in error on the floor: the job may still go on after the owner frees the robot.
-  if (s.status === 15 && !(await errorAtDock(db, s, cfg.waterCodes, r.sinceMs))) return;
+  if (!(await mayPutBack(db, s, cfg, r))) return;
   const cleaned = await sawStatusSince(db, r.sinceMs, CLEANING);
   if (!cleaned && now - r.sinceMs < 15 * 60_000) return;
   // The same claim as for a start: one that begins now would read a setting just before it is put back.
   const id = crypto.randomUUID();
   if (!(await claimStart(db, { id, untilMs: now + START_IN_PROGRESS_EXTRA_MS, restore: true }, now))) return;
   try {
-    const saved = await getSettings<{ pending_restore: PendingRestore; pending_start: PendingStart }>(db, "pending_restore", "pending_start");
-    // Else a start came meanwhile.
-    if (!saved.pending_start && saved.pending_restore?.sinceMs === r.sinceMs) await putBack(db, client, s, r, id, deps);
+    const saved = await getSettings(db, "pending_restore", "pending_start");
+    if (saved.pending_start || saved.pending_restore?.sinceMs !== r.sinceMs) return; // a start came meanwhile
+    // One in the same mode changes nothing in the row, and one from Mi Home or the button never does. A look that fails is no
+    // error of the check: the row stays for the next one.
+    const fresh = await readState(client).catch(() => null);
+    if (fresh && (await mayPutBack(db, fresh, cfg, r))) await putBack(db, client, fresh, r, id, deps);
   } finally {
     await releaseStart(db, id);
   }
@@ -550,7 +556,7 @@ const errorCount = (row: SlotRow | null) => Number.parseInt(row?.detail ?? "0", 
 async function takeOverStuckStart(db: D1Database, slot: Slot, existing: SlotRow, deps: TickDeps): Promise<SlotRow | null> {
   const now = deps.now();
   if (now - existing.decided_ms < Math.max(2 * deps.startTimeoutMs, 4 * 60_000)) return existing;
-  if (await getSetting<PendingStart>(db, "pending_start")) return existing; // the start went out and is being followed up
+  if (await getSetting(db, "pending_start")) return existing; // the start went out and is being followed up
   if (!(await reclaimSlot(db, slot.key, "starting", "retry", now))) return await getSlot(db, slot.key);
   const errors = errorCount(existing) + 1;
   if (errors >= SLOT_MAX_ERRORS) {
@@ -564,7 +570,7 @@ async function takeOverStuckStart(db: D1Database, slot: Slot, existing: SlotRow,
 
 async function readSlotFacts(db: D1Database, s: RobotState, cfg: AutoDryConfig, slot: Slot, triedBefore: boolean, now: number): Promise<SlotFacts> {
   const observations = await observationsSince(db, slot.atMs - MAX_GAP_MS);
-  const saved = await getSettings<SlotSettings>(db, "odd_seen_ms", "last_stop_ms", "hand_stop_ms", "pending_start", "start_in_progress", "robot_schedule_changed_ms");
+  const saved = await getSettings(db, "odd_seen_ms", "last_stop_ms", "hand_stop_ms", "pending_start", "start_in_progress", "robot_schedule_changed_ms");
   const lastJob = observations.findLast((o) => o.at_ms <= slot.atMs && o.area !== null) ?? (await observationWithArea(db, slot.atMs));
   const place = isIn(s.status, ASKS_HISTORY) ? await placeBefore(db, slot.atMs) : null;
   return { slot, now, triedBefore, cfg, robot: s, observations, lastJob, place, saved };
@@ -641,8 +647,6 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   return true;
 }
 
-type TickSettings = { cloud_error: CloudErrorNote; last_faults: number[]; robot_schedule_read_ms: number; robot_schedule_raw: string; pending_restore: PendingRestore };
-
 export type TickReport = { ok: boolean; status: number | null; acted: boolean; error?: string };
 
 export async function runTick(db: D1Database, deps: TickDeps): Promise<TickReport> {
@@ -675,7 +679,7 @@ export async function runTick(db: D1Database, deps: TickDeps): Promise<TickRepor
   }
   // One read for all of these: each question takes time, and Cloudflare's free plan allows 1,000 in one run
   // (https://developers.cloudflare.com/d1/platform/limits/). The longest check in the tests asks fewer than 100.
-  const saved = await getSettings<TickSettings>(db, "cloud_error", "last_faults", "robot_schedule_read_ms", "robot_schedule_raw", "pending_restore");
+  const saved = await getSettings(db, "cloud_error", "last_faults", "robot_schedule_read_ms", "robot_schedule_raw", "pending_restore");
   await clearError(db, now, saved.cloud_error);
   await addObservation(db, {
     at_ms: now,

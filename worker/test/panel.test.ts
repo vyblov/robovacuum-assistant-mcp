@@ -217,7 +217,7 @@ describe("panel", () => {
 
     it("offers to cancel a start that waits for the robot", async () => {
       expect((await get("/api/state")).robot.can.stop).toBe(false);
-      await putSetting(env.DB, "pending_start", { label: "x" }, 1);
+      await putSetting(env.DB, "pending_start", { label: "x" } as never, 1);
       expect(await get("/api/state")).toMatchObject({ waiting: { start: true }, robot: { can: { stop: true } } });
     });
 
@@ -229,7 +229,7 @@ describe("panel", () => {
       };
       await putSetting(env.DB, "start_in_progress", { ...row, restore: true }, 1);
       expect(await seen()).toEqual([false, false]);
-      await putSetting(env.DB, "pending_start", { label: "x", ran: true }, 1);
+      await putSetting(env.DB, "pending_start", { label: "x", ran: true } as never, 1);
       expect(await seen()).toEqual([false, false]);
       await putSetting(env.DB, "start_in_progress", row, 1);
       expect(await seen()).toEqual([true, true]);
@@ -441,7 +441,7 @@ describe("panel", () => {
 
     it("sends the simple commands, and a stop also cancels a start that waits for the robot", async () => {
       robot.status = 4;
-      await putSetting(env.DB, "pending_start", { label: "x" }, 1);
+      await putSetting(env.DB, "pending_start", { label: "x" } as never, 1);
       expect(await post("/api/command", { command: "stop" })).toMatchObject({ ok: true, code: "accepted", obeyed: true, status: 2, starting: true });
       expect(robot.log).toEqual(["action 2.2 []"]);
       expect(await getSetting(env.DB, "pending_start")).toBeNull();

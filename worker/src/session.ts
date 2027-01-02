@@ -30,7 +30,7 @@ import {
 export type Seed = { version: 1; issuedAt: number; vaultKey: string; did: string; model: string; session: Session };
 
 /** `did`: the robot of that login. */
-type StoredSession = { seedIssuedAt: number; did?: string; iv: string; ct: string };
+export type StoredSession = { seedIssuedAt: number; did?: string; iv: string; ct: string };
 
 export type RenewState = {
   lastAttemptMs: number;
@@ -98,7 +98,7 @@ async function open(seed: Seed, stored: StoredSession): Promise<Session> {
  * `stale` means D1 holds a newer login than this seed: use the seed read-only, write nothing.
  */
 export async function loadSession(db: D1Database, seed: Seed, now: number): Promise<{ session: Session; stale: boolean }> {
-  const stored = await getSetting<StoredSession>(db, "session");
+  const stored = await getSetting(db, "session");
   if (stored && stored.seedIssuedAt > seed.issuedAt) {
     // What is saved belongs to the other robot: it must not be mixed with this one.
     if (stored.did !== undefined && stored.did !== seed.did) throw new CloudError("There is a newer Xiaomi login with another robot, but this version of the Worker still works with the old one. Try again in a minute.");
@@ -268,7 +268,7 @@ export class CloudClient implements MiotClient {
         if (!(e2 instanceof AuthError)) throw e2;
         // Fresh credentials refused: record it so later renewals back off further and the status tool shows it.
         const now = this.deps.now();
-        const state = (await getSetting<RenewState>(this.db, "renew")) ?? FRESH_RENEW;
+        const state = (await getSetting(this.db, "renew")) ?? FRESH_RENEW;
         const message = "the Xiaomi cloud does not accept the login that was just renewed";
         const next: RenewState = { ...state, lastError: message, freshRefused: (state.freshRefused ?? 0) + 1 };
         await putSetting(this.db, "renew", next, now);
@@ -304,7 +304,7 @@ export class CloudClient implements MiotClient {
     if (latest.stale) throw new CloudError("There is a newer Xiaomi login; this version of the Worker is out of date.");
     if (latest.session.serviceToken !== current.serviceToken) return latest.session;
 
-    const state = (await getSetting<RenewState>(db, "renew")) ?? FRESH_RENEW;
+    const state = (await getSetting(db, "renew")) ?? FRESH_RENEW;
     if (state.reloginRequired && now - state.lastAttemptMs < RELOGIN_RETRY_MS) {
       throw new ReloginRequired(state.lastError ?? "passToken refused");
     }
@@ -429,10 +429,10 @@ export class HomeClient implements MiotClient {
     // files of the database; scripts/connection.ts throws away the key that opens them.)
     const { did, issuedAt } = this.robot;
     const now = Date.now();
-    const stored = await getSetting<StoredSession>(this.db, "session");
+    const stored = await getSetting(this.db, "session");
     if (stored?.seedIssuedAt === issuedAt && stored.did === did && !stored.ct) return;
     if (stored && stored.did !== did) await forgetRobot(this.db, now);
-    await putSetting(this.db, "session", { seedIssuedAt: issuedAt, did, iv: "", ct: "" } satisfies StoredSession, now);
+    await putSetting(this.db, "session", { seedIssuedAt: issuedAt, did, iv: "", ct: "" }, now);
     await deleteSetting(this.db, "renew");
   }
 
@@ -494,7 +494,7 @@ async function cloudLogin(db: D1Database, raw: string | undefined): Promise<Reco
   const { seed, error } = readSeed(raw);
   if (error) return { logged_in: false, detail: damagedLogin(error) };
   if (!seed) return { logged_in: false, detail: "The Xiaomi login is not set up yet (there is no secret XIAOMI_SESSION)." };
-  const renew = await getSetting<RenewState>(db, "renew");
+  const renew = await getSetting(db, "renew");
   return {
     logged_in: !renew?.reloginRequired,
     region: seed.session.region,

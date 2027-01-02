@@ -6,7 +6,7 @@
 import { isUnfamiliar } from "./models.ts";
 import type { AutoDryConfig, Slot } from "./schedule.ts";
 import { type JobMark, markChanged } from "./start.ts";
-import type { Observation, SlotOutcome, StartInProgress } from "./store.ts";
+import type { Observation, Saved, SlotOutcome } from "./store.ts";
 import { FLOOR, faultText, isIn, type RobotState, statusText } from "./vacuum.ts";
 
 const LOW_BATTERY = 20;
@@ -73,8 +73,8 @@ function coverage(observations: Observation[], atMs: number, now: number): boole
 
 // ---- 1. what is known ----
 
-/** The rows of the table settings that a slot is decided by. What a `pending_start` holds does not matter here. */
-export type SlotSettings = { odd_seen_ms: number; last_stop_ms: number; hand_stop_ms: number; pending_start: unknown; start_in_progress: StartInProgress; robot_schedule_changed_ms: number };
+/** The rows of the table settings that a slot is decided by. */
+export type SlotSettings = Pick<Saved, "odd_seen_ms" | "last_stop_ms" | "hand_stop_ms" | "pending_start" | "start_in_progress" | "robot_schedule_changed_ms">;
 
 /** All that a decision about a slot rests on. */
 export type SlotFacts = {

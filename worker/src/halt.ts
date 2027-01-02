@@ -91,7 +91,7 @@ export async function seeHalt(db: D1Database, client: MiotClient, id: string | n
   const from = t.now();
   const passed = () => t.now() - from;
   /** undefined: the database fails or hangs. The stop is out, so the answer does not wait for that. */
-  const row = () => Promise.race([getSetting<Halt>(db, "halt").catch(() => undefined), new Promise<undefined>((done) => setTimeout(done, 3000))]);
+  const row = () => Promise.race([getSetting(db, "halt").catch(() => undefined), new Promise<undefined>((done) => setTimeout(done, 3000))]);
   const isNewer = (halt: Halt | null | undefined) => id !== null && halt !== undefined && halt?.id !== id;
   let seen: Pick<Seen, "obeyed" | "status"> = { obeyed: null, status: null };
   let seenMs = from;

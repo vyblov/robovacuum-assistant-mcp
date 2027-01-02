@@ -36,7 +36,6 @@ import {
   readState,
   type RobotState,
 } from "./vacuum.ts";
-import type { PendingRestore } from "./watchdog.ts";
 
 type Env = Cloudflare.Env;
 
@@ -271,7 +270,7 @@ async function state(env: Env, deps: Deps) {
     detail,
     waiting: {
       start: waits,
-      restore: (await getSetting<PendingRestore>(env.DB, "pending_restore")) !== null,
+      restore: (await getSetting(env.DB, "pending_restore")) !== null,
     },
     auto: {
       enabled: config.enabled,

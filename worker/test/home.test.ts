@@ -172,7 +172,7 @@ describe("without the cloud", () => {
 
   it("drops the saved login, and what belonged to another robot", async () => {
     await putSetting(env.DB, "session", { seedIssuedAt: 1, did: "123456789", iv: "a", ct: "SECRET" }, 1);
-    await putSetting(env.DB, "renew", { lastAttemptMs: 1 }, 1);
+    await putSetting(env.DB, "renew", { lastAttemptMs: 1 } as never, 1);
     await putSetting(env.DB, "room_aliases", { mapUid: "77", names: { 5: "Kitchen" } }, 1);
     await client(alone()).prepare();
     expect(await getSetting(env.DB, "session")).toEqual({ seedIssuedAt: 5, did: "123456789", iv: "", ct: "" });
@@ -192,7 +192,7 @@ describe("without the cloud", () => {
     await client(alone()).prepare();
     const later = LOGIN.replace('"issuedAt":5', '"issuedAt":6');
     await client(homeEnv({ XIAOMI_SESSION: later })).prepare();
-    expect((await getSetting<{ ct: string }>(env.DB, "session"))!.ct).not.toBe("");
+    expect((await getSetting(env.DB, "session"))!.ct).not.toBe("");
     expect((await events()).filter((e) => e.kind === "robot_changed")).toEqual([]);
   });
 });

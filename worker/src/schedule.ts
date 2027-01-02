@@ -3,7 +3,7 @@
 // The robot's own schedule (property 2.19) has no public format for this model, so the times of
 // the owner's scheduled wet cleans are kept here and set through Claude (set_auto_dry). The raw
 // robot schedule is logged whenever it changes, so the format can be learned later.
-import { getSetting, getSettingRow, putSetting } from "./store.ts";
+import { changeSetting, getSetting, getSettingRow } from "./store.ts";
 import { addDays, localDate, localToUtc, weekdayOf } from "./time.ts";
 import { DEFAULT_WATER_CODES } from "./vacuum.ts";
 
@@ -54,11 +54,14 @@ export const DEFAULT_CONFIG: AutoDryConfig = {
   timesConfirmedMs: 0,
 };
 
-export async function getConfig(db: D1Database): Promise<AutoDryConfig> {
-  const row = await getSettingRow<Partial<AutoDryConfig>>(db, "config");
+function configOf(row: { value: Partial<AutoDryConfig>; updatedMs: number } | null): AutoDryConfig {
   // An older version saved no timesConfirmedMs: for it every save was a confirmation.
   // The no-water codes always come from the code: a copy saved earlier would hide codes learned later.
   return { ...DEFAULT_CONFIG, timesConfirmedMs: row?.updatedMs ?? 0, ...(row?.value ?? {}), waterCodes: [...DEFAULT_WATER_CODES] };
+}
+
+export async function getConfig(db: D1Database): Promise<AutoDryConfig> {
+  return configOf(await getSettingRow(db, "config"));
 }
 
 /**
@@ -66,12 +69,25 @@ export async function getConfig(db: D1Database): Promise<AutoDryConfig> {
  * times, else null. The times here may be out of date then: the automation starts nothing.
  */
 export async function unconfirmedChangeMs(db: D1Database, config: AutoDryConfig): Promise<number | null> {
-  const changed = await getSetting<number>(db, "robot_schedule_changed_ms");
+  const changed = await getSetting(db, "robot_schedule_changed_ms");
   return changed !== null && changed > config.timesConfirmedMs ? changed : null;
 }
 
+/** Changes the settings and returns them as they were and as they are now. `change` may run more than once (changeSetting). */
+export async function changeConfig(db: D1Database, now: number, change: (before: AutoDryConfig) => AutoDryConfig): Promise<{ before: AutoDryConfig; config: AutoDryConfig }> {
+  let before = DEFAULT_CONFIG;
+  let config = DEFAULT_CONFIG;
+  await changeSetting(db, "config", now, (row) => {
+    before = configOf(row);
+    config = change(before);
+    return { ...config, waterCodes: undefined }; // not stored, see configOf
+  });
+  return { before, config };
+}
+
+/** Saves them whole, whatever was there before. The program itself changes only what the owner asked for; the tests begin with this. */
 export async function saveConfig(db: D1Database, config: AutoDryConfig, now: number): Promise<void> {
-  await putSetting(db, "config", { ...config, waterCodes: undefined }, now); // not stored, see getConfig
+  await changeConfig(db, now, () => config);
 }
 
 export const pairKey = (weekday: number, time: string) => `${weekday}@${time}`;
