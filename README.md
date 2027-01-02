@@ -143,7 +143,8 @@ More: [docs/architecture.md](docs/architecture.md), with a diagram of a start an
 - **Two places to run it.** It began on Cloudflare, because I did not want to keep a server running at home. There is nothing to look after there: the database, the timer and a secure address are all in one place, and I already knew it from other projects. The version for your own computer came later, so that people without a Cloudflare account can use the program too, and it does not depend on Cloudflare alone.
 - **Each place reaches the robot in its own way.** Cloudflare is outside your home network, so it goes through Xiaomi's cloud. That works from anywhere, and nothing at home has to be opened to the internet. The price is that Xiaomi can change or block this access (see [Limits](docs/limits.md)). At home the program talks to an X20 Max directly and needs Xiaomi's cloud only for the map, or not at all. Commands go on working when Xiaomi's login expires. The robot itself stays connected to Xiaomi's cloud, for Mi Home.
 - **The way to the robot never changes by itself.** If the program went over to the cloud when the robot does not answer at home, the same command could reach the robot twice, and you would not know what goes through Xiaomi.
-- **One code for both places.** Only the last step to the robot differs, so a mistake is fixed once.
+- **One code for both places.** The tools, the panel and the rules are the same, so a mistake in them is fixed once. At home a small server does what Cloudflare does around them, and adds the direct line to the robot.
+- **Rather nothing than a guess.** The robot accepts a command before it does anything, so the program looks whether it moves. It starts a dry clean by itself only when it can tell that the robot is on its dock and that the scheduled clean did not run. More of these choices: [docs/architecture.md](docs/architecture.md#choices-that-explain-the-code).
 
 ## Security
 

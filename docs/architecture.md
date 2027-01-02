@@ -63,10 +63,11 @@ sequenceDiagram
     App->>P: stop
     Note over P: Removes the mark,<br/>so nothing more of the start is sent
     P->>X: stop
+    Note over P,X: If the start was on its way through the cloud,<br/>the start itself sends the stop once more
     loop every 5 seconds, for up to 15 seconds
       P->>X: has it stopped?
       X-->>P: status
-      opt once, if the start was on its way through the cloud, or the robot still cleans after 10 seconds
+      opt once, if the robot still cleans after 10 seconds
         P->>X: stop, once more
       end
     end
@@ -114,5 +115,5 @@ If you stop or pause the robot, or send it to the dock, through the program at o
 ## How a release is made
 
 1. In the folder `worker`: `npm version 0.2.0 --no-git-tag-version` (with the new number). Write the same number into `APP_VERSION` in `src/name.ts`.
-2. In `CHANGELOG.md`, put the number in the place of "Unreleased", and the date below it, as with 0.1.0. A test compares the three places.
+2. In `CHANGELOG.md`, put the number in the place of "Unreleased", and the date below it, as with 0.1.0. A test compares the three places. Take out the sentence about "Unreleased" above it until there is such a part again. Check that [What has been tried](../README.md#what-has-been-tried) and [docs/limits.md](limits.md) still say the truth.
 3. When the tests have passed on `main`, [publish a release](https://github.com/vyblov/robovacuum-assistant-mcp/releases/new) with the tag `v0.2.0` and the entry of the changelog. A tag alone is not enough: [SECURITY.md](../SECURITY.md#which-version) tells people to watch the releases.
