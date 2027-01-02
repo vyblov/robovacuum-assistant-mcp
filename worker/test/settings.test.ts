@@ -425,6 +425,19 @@ describe("putting the settings back", () => {
   });
 });
 
+describe("the next clean before the settings are back", () => {
+  it("leaves alone what the owner has changed since", async () => {
+    await start({ mode: "wet", water: "high" });
+    robot.finish();
+    robot.water = 1; // picked in Mi Home; it was 2
+    clock.advance(2 * MIN);
+    await start({ mode: "wet" });
+    expect(robot.water).toBe(1);
+    await finishAndTick();
+    expect(robot.water).toBe(1);
+  });
+});
+
 describe("mop commands of the dock", () => {
   const ID = { wash_mop: "2.19", dry_mop: "2.20", stop_wash: "2.31", stop_dry: "2.32" } as const;
   /** Statuses in which each command is sent; in every other one nothing is. */

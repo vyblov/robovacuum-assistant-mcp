@@ -39,7 +39,7 @@ import {
   whyCancelled,
 } from "./store.ts";
 import { haltAfter } from "./halt.ts";
-import { CANCELLED_TEXT, type JobMark, markChanged, recalledText, startClean, type StartRequest, type StartResult, type Timing } from "./start.ts";
+import { CANCELLED_TEXT, type JobMark, markChanged, recalledText, startClean, type StartRequest, type StartResult, stoppedByHand, type Timing } from "./start.ts";
 import { homeZone, timeZoneText } from "./time.ts";
 import {
   ACTIVE,
@@ -201,15 +201,16 @@ async function afterStart(db: D1Database, id: string, res: StartResult, { req, l
     mark: retry?.mark ?? res.markBefore,
     ...(slotMs !== undefined ? { slotMs } : {}),
     ...(res.unclear ? { unclear: true } : {}),
-    ...(res.reacted ? { reacted: true } : {}),
-    ...(res.ran ? { ran: true } : {}),
+    // Not for a start sent on the way home: washing after that is how the clean before ends, no reason to give this start up (handlePendingStart).
+    ...(res.progress !== "none" && !res.homeward ? { reacted: true } : {}),
+    ...(res.progress === "set_off" ? { ran: true } : {}),
     ...(res.homeward ? { homeward: true } : {}),
   };
   await putClaimed(db, id, "pending_start", res.outcome === "accepted" ? p : null, now);
 }
 
 /** A stop came right after the last look: what that look saw is no result any more. */
-const asCancelled = (res: StartResult): StartResult => ({ ...res, started: false, outcome: "cancelled", wrongMode: undefined, ran: undefined, detail: res.sent ? recalledText() : CANCELLED_TEXT.stopped });
+const asCancelled = (res: StartResult): StartResult => ({ ...res, outcome: "cancelled", wrongMode: undefined, detail: res.sent ? recalledText() : CANCELLED_TEXT.stopped });
 
 /**
  * startClean that also records what to restore and what to confirm later. Used by the tools and the cron.
@@ -218,7 +219,7 @@ const asCancelled = (res: StartResult): StartResult => ({ ...res, started: false
  * `retry`: the saved start to send again, with its new number of attempts; not sent if a stop removed it.
  */
 export async function startAndRemember(db: D1Database, client: MiotClient, plan: () => Promise<Plan>, t: Timing, retry: PendingStart | null = null): Promise<StartResult> {
-  const nothing = { started: false, status: null, previousMode: null, modeChanged: false, markBefore: { area: null, timeS: null }, sent: false, steps: [], notApplied: [] };
+  const nothing: Omit<StartResult, "outcome" | "detail"> = { progress: "none", sent: false, status: null, unclear: false, homeward: false, steps: [], notApplied: [], previousMode: null, modeChanged: false, markBefore: { area: null, timeS: null } };
   const id = crypto.randomUUID();
   /** Of the automation's own start: nothing more is sent for it once the automation is turned off. */
   let slotMs: number | undefined;
@@ -402,8 +403,8 @@ async function handlePendingStart(db: D1Database, client: MiotClient, s: RobotSt
   }
   const res = await startAndRemember(db, client, async () => p, { ...timing(deps), allowPaused: pausedNeverMoved }, { ...p, attempts: p.attempts + 1 });
   if (res.outcome === "cancelled") await addEvent(db, deps.now(), "start_cancelled", `The command was being repeated (${p.label}). ${res.detail}`, { steps: res.steps });
-  else if (res.started) await addEvent(db, deps.now(), "start_confirmed", `The command was repeated (${p.label}), and the robot started.`, { steps: res.steps });
-  else if (res.ran) await addEvent(db, deps.now(), "start_stopped", `The command was repeated (${p.label}). ${res.detail}`, { steps: res.steps });
+  else if (res.outcome === "started") await addEvent(db, deps.now(), "start_confirmed", `The command was repeated (${p.label}), and the robot started.`, { steps: res.steps });
+  else if (stoppedByHand(res)) await addEvent(db, deps.now(), "start_stopped", `The command was repeated (${p.label}). ${res.detail}`, { steps: res.steps });
   else if (!res.sent && (res.status === null || isUnfamiliar(res.status))) return true; // still under watch (afterStart), the next tick goes on
   else if (res.outcome === "failed" || res.outcome === "busy") {
     await addEvent(db, deps.now(), "start_failed", `The repeated command did not go through (${p.label}): ${res.detail}`, { steps: res.steps });
@@ -610,7 +611,7 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   try {
     res = await startAndRemember(db, client, async () => ({ req, label: `dry clean instead of the clean at ${slot.time}`, slotMs: slot.atMs }), { ...timing(deps), allowPaused: signs.docked === "paused" });
   } catch (e) {
-    await retryLater((e as Error).message); // startClean throws only before any start command
+    await retryLater((e as Error).message); // nearly always before any start command: see startClean
     return true;
   }
   if (res.outcome === "cancelled") {
@@ -625,9 +626,9 @@ async function startInstead(db: D1Database, client: MiotClient, facts: SlotFacts
   const after = deps.now();
   const outcome = res.outcome === "started" ? "dry_started" : res.outcome === "accepted" ? "dry_accepted" : "dry_failed";
   await updateSlot(db, slot.key, outcome, res.detail, after);
-  const what = res.started
+  const what = res.outcome === "started"
     ? "A dry clean of the whole home was started."
-    : res.ran
+    : stoppedByHand(res)
       ? `The start of a dry clean of the whole home was sent. ${res.detail}`
       : res.outcome === "accepted"
         ? "The start of a dry clean of the whole home was sent; the robot has not moved yet, the program will check in a few minutes."

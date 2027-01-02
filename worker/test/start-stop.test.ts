@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { type Command, runCommand, saveAutoDry, startCleaning } from "../src/actions.ts";
 import { DEFAULT_CONFIG, saveConfig } from "../src/schedule.ts";
 import { claimStart, forgetRobot, getSetting, putSetting, releaseStart, startWaits, whyCancelled } from "../src/store.ts";
+import { startClean } from "../src/start.ts";
 import { FLOOR } from "../src/vacuum.ts";
 import { runTick } from "../src/watchdog.ts";
+import { AuthError } from "../src/xiaomi.ts";
 import { callTool, Clock, dbWith, events, FakeRobot, hookedDb, mcpDeps, resetDb, tickDeps, ticksUntil } from "./helpers.ts";
 
 // Saturday 12 December 2026, 10:00 in Kyiv: the scheduled wet clean.
@@ -237,6 +239,12 @@ describe("a stop while a start is being checked", () => {
     expect(robot.log.filter((l) => !l.startsWith("call "))).toEqual(["action 2.2 []"]); // the mode is not touched either
   });
 
+  it("when the dock has begun to work: the result keeps that the robot reacted", async () => {
+    robot.startSteps = [{ status: 7 }];
+    const cancelled = async () => (robot.status === 7 ? ("stopped" as const) : null);
+    expect(await startClean(robot, { mode: 3 }, { timeoutMs: 25_000, pollMs: 5_000, now: clock.now, sleep: clock.sleep, cancelled })).toMatchObject({ outcome: "cancelled", sent: true, progress: "reacted" });
+  });
+
   it("while the settings are still being read: the carpet settings are not changed after it", async () => {
     let stopped = false;
     const getProps = robot.getProps.bind(robot);
@@ -367,6 +375,13 @@ describe("the owner stops a start with the robot's button or in Mi Home", () => 
     await tick();
     expect(starts()).toHaveLength(1);
     expect((await events()).at(-1)!.message).toContain("(210030)");
+  });
+
+  it("nor is a robot that comes back with a new fault taken for one that somebody stopped", async () => {
+    robot.startSteps = [{ status: 6, faults: [210009] }];
+    const r = await start({ mode: "wet" });
+    expect(r).toMatchObject({ result: "failed", stoppedByHand: false });
+    expect(r.detail).toContain("The robot did not start: could not get back to the dock");
   });
 
   it("just after it set off: that start is over, whatever the robot shows later", async () => {
@@ -1086,6 +1101,16 @@ describe("the automation is turned off", () => {
     }
   });
 
+  it("while its dry clean is being checked: what is kept about that start does not promise to repeat it", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10 + 5 * MIN);
+    robot.ignoreStarts = 1;
+    await tick({ sleep: during(20_000, off) });
+    const { detail } = (await env.DB.prepare("SELECT detail FROM slots").first<{ detail: string }>())!;
+    expect(detail).toContain("the robot has not moved yet");
+    expect(detail).toMatch(/The Worker will check again\.$/);
+  });
+
   it("while its dry clean is repeated, and on again before the next check: what was called off stays off", async () => {
     await schedule();
     await ticksUntil(robot, clock, AT_10 + 5 * MIN);
@@ -1431,6 +1456,19 @@ describe("one start at a time", () => {
     expect(starts()).toEqual(['action 2.16 ["5"]']);
   });
 
+  it("the automatic dry clean does not start from a pause that came after the program had looked", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10 + 5 * MIN);
+    const read = robot.getProps.bind(robot);
+    robot.getProps = async (props) => {
+      if (await startWaits(env.DB, clock.t)) robot.status = 5; // the owner's own clean, paused at the robot
+      return read(props);
+    };
+    await tick();
+    expect(starts()).toEqual([]);
+    expect(await slot()).toBe("retry");
+  });
+
   it("the cron sends no dry clean over a clean that is being started", async () => {
     await schedule();
     await ticksUntil(robot, clock, AT_10 + 5 * MIN);
@@ -1596,6 +1634,15 @@ describe("one start at a time", () => {
   });
 });
 
+describe("what the robot showed before it set off", () => {
+  it("a state that the program does not know is no doubt any more once it has cleaned, also when it has left the floor since", async () => {
+    robot.startSteps = [{ status: 1005 }, { status: 4 }, { status: 9 }]; // it vacuums, though a wet clean was asked for: the program looks on
+    const r = await start({ mode: "wet" });
+    expect(r).toMatchObject({ result: "started", gone: true });
+    expect(await getSetting(env.DB, "odd_seen_ms")).toBeNull(); // else the next scheduled clean would be "not clear"
+  });
+});
+
 describe("the robot is idle (status 1)", () => {
   it("on the floor after a stopped clean: no automatic clean", async () => {
     await schedule();
@@ -1650,5 +1697,38 @@ describe("the cloud does not answer a start command", () => {
     const r = await start({ mode: "wet" });
     expect(r.result).toBe("failed");
     expect(r.detail).toContain("It is not clear whether the command arrived");
+  });
+
+  it("because the login has expired: then the command never reached the robot, and the answer does not say to watch it", async () => {
+    const act = robot.action.bind(robot);
+    robot.action = async (siid, aiid, input) => {
+      if (aiid === 1 || aiid === 4) throw new AuthError(401, "expired");
+      return act(siid, aiid, input);
+    };
+    const r = await start({ mode: "dry" });
+    expect(r.result).toBe("failed");
+    expect(r.detail).toContain("The robot did not accept the command");
+  });
+
+  it("only the second one got no answer: the first was accepted, so the start stays under watch", async () => {
+    robot.ignoreStarts = 2;
+    robot.unclearActions.set("2.4", "throw");
+    const r = await start({ mode: "dry" });
+    expect(starts()).toEqual(["action 2.1 []", "action 2.4 []"]);
+    expect(r.result).toBe("accepted");
+    expect(r.detail).toContain("The command was accepted, but the robot has not moved yet");
+    expect(await pendingStart()).not.toBeNull();
+  });
+
+  it("but the robot reacted and then reported a fault: it got the command, so the automation does not try again", async () => {
+    await schedule();
+    await ticksUntil(robot, clock, AT_10 + 5 * MIN);
+    robot.unclearActions.set("2.1", "throw");
+    robot.startSteps = [{ status: 1005 }, { status: 15, faults: [210009] }];
+    await tick();
+    expect(await slot()).toBe("dry_failed");
+    clock.advance(5 * MIN);
+    await ticksUntil(robot, clock, AT_10 + 60 * MIN);
+    expect(starts()).toHaveLength(1);
   });
 });

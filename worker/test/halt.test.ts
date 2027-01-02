@@ -446,6 +446,16 @@ describe("with real waiting", () => {
     expect(asked).toEqual([0, 11_500, 16_500, 21_500]); // before the start, and then only for the second stop
   });
 
+  it("nor does a start that has seen the robot move and still looks at its mode", async () => {
+    const asked: number[] = [];
+    const getProps = robot.getProps.bind(robot);
+    robot.getProps = async (props) => (asked.push(now()), getProps(props));
+    robot.startSteps = [{ status: 4 }]; // it vacuums, though a wet clean was asked for
+    const [begun] = await atTheSameTime<unknown>([[0, (db, deps) => startCleaning(db, deps, { mode: "wet" })], [7000, stop]]);
+    expect(begun!.answer).toMatchObject({ result: "cancelled" });
+    expect(asked.slice(0, 3)).toEqual([0, 5000, 12_000]); // the third one is the look of the stop
+  });
+
   it("'to the dock' 3 seconds after a stop: that one is sent again, and the answer and the history name it", async () => {
     robot.status = 4;
     robot.ignoreHalts = 2;
