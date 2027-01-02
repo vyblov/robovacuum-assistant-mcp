@@ -369,11 +369,11 @@ describe("something newer comes while the program looks", () => {
 async function atTheSameTime<T>(plan: [number, (db: D1Database, deps: Deps) => Promise<T>][], around: Parameters<typeof hookedDb>[0] = (ask) => ask()): Promise<{ answer: T; ms: number }[]> {
   const turn = setTimeout.bind(globalThis);
   let asking = 0;
-  const db = hookedDb((ask) =>
+  const db = hookedDb((ask, sql) =>
     around(async () => {
       asking++;
       return ask().finally(() => asking--);
-    }),
+    }, sql),
   );
   vi.useFakeTimers({ now: T0, toFake: ["setTimeout", "clearTimeout", "Date"] });
   const deps = { ...defaultDeps(env), client: robot };
