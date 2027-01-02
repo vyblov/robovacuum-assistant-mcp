@@ -104,11 +104,16 @@ export function newPassword(dataDir: string): string {
  */
 const FROM_SERVER = randomBytes(32).toString("hex");
 
+const NO_ANSWER = "The program did not answer. Try again in a moment.";
+
 /**
  * What the runtime starts: the Worker, which here gets each request only after it has been read to its end. The Worker
  * refuses many requests without reading them. With a long one the runtime then closes the connection before it has
  * taken the rest, and now and then the system throws the answer away together with the connection ("ECONNRESET").
  * A request is held in memory once more for that, at most MAX_BODY_BYTES.
+ *
+ * It also keeps the words of an error from the visitor: the runtime is made for developers and would answer with them,
+ * and with the folders of this computer. They go to the log.
  */
 const ENTRY = `
 import worker from "./index.js";
@@ -116,7 +121,12 @@ export default {
   ...worker,
   async fetch(request, env, ctx) {
     if (request.headers.get("X-From-Server") !== "${FROM_SERVER}") return new Response("Forbidden\\n", { status: 403 });
-    return worker.fetch(request.body ? new Request(request, { body: await request.arrayBuffer() }) : request, env, ctx);
+    try {
+      return await worker.fetch(request.body ? new Request(request, { body: await request.arrayBuffer() }) : request, env, ctx);
+    } catch (e) {
+      console.error("A request failed: " + String(e).replace(/\\p{Cc}+/gu, " ").slice(0, 300));
+      return new Response("${NO_ANSWER}\\n", { status: 500 });
+    }
   },
 };
 `;
@@ -223,7 +233,9 @@ function headersFor(req: IncomingMessage): Headers {
     const name = req.rawHeaders[i]!.toLowerCase();
     if (!NOT_PASSED.test(name) && !name.startsWith(":")) headers.append(name, req.rawHeaders[i + 1]!);
   }
-  headers.set("CF-Connecting-IP", req.socket.remoteAddress ?? "unknown"); // the key of the sign-in limit
+  // The key of the sign-in limit. Every address 127.x.y.z is this computer, so they all count as one visitor.
+  const from = req.socket.remoteAddress ?? "unknown";
+  headers.set("CF-Connecting-IP", /^(::ffff:)?127\.|^::1$/.test(from) ? "127.0.0.1" : from);
   headers.set("X-From-Server", FROM_SERVER);
   return headers;
 }
@@ -302,8 +314,8 @@ export async function start(s: Settings, log: (line: string) => void = console.l
     handle(req, res).catch((e: Error) => {
       if (res.headersSent) res.destroy();
       else {
-        log(`${req.method} ${req.url?.split("?")[0]}: ${e.message}`);
-        plain(res, 502, "The program did not answer. Try again in a moment.");
+        log(`${req.method} ${req.url?.split("?")[0]?.slice(0, 200)}: ${e.message}`);
+        plain(res, 502, NO_ANSWER);
       }
     });
   });
