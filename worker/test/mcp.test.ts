@@ -406,8 +406,6 @@ describe("MCP tools", () => {
   const tick = () => runTick(env.DB, tickDeps(robot, clock));
 
   it("vacuum_command empty_dust has the dock take the dust while the robot is on it", async () => {
-    await tick(); // the kept history shows the robot on the dock, which status 1 (idle) alone does not
-    clock.advance(5 * 60_000);
     for (const status of [1, 2, 9, 14]) {
       robot.log = [];
       robot.status = status;

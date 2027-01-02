@@ -543,7 +543,7 @@ async function putBack(db: D1Database, client: MiotClient, s: RobotState, r: Pen
  * may be paused or stuck on the floor. A new duration alone counts too (it may only be a refused job
  * that washed the mop): the safe side. Null when no kept status tells the place.
  */
-async function placeBefore(db: D1Database, atMs: number, live: JobMark | null = null): Promise<"dock" | "away" | null> {
+export async function placeBefore(db: D1Database, atMs: number, live: JobMark | null = null): Promise<"dock" | "away" | null> {
   const o = await lastObservationBefore(db, atMs, PLACE_UNKNOWN);
   if (!o) return null;
   if (!isIn(o.status, AT_DOCK)) return "away";
