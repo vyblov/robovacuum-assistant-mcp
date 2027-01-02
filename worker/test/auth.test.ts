@@ -569,6 +569,18 @@ describe("sign-in pages", () => {
     expect(await mixed.json()).toMatchObject({ error: "invalid_redirect_uri", error_description: "Only Claude or ChatGPT can register." });
   });
 
+  it("a stranger cannot write lines of his own into the log", async () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const name = `x\n2027-01-02 check: ok\u001b[2J\u009b${"a".repeat(5000)}`;
+    const body = new URLSearchParams([[name, "1"], [name, "2"]]).toString();
+    const res = await new Browser("198.18.9.3").fetch(`${BASE}/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
+    expect(res.status).toBe(400);
+    const line = log.mock.lastCall!.join(" ");
+    expect(line).toMatch(/^OAuth error response: 400 invalid_request - Request parameter "x 2027-01-02 check: ok/);
+    expect(line).not.toMatch(/\p{Cc}/u);
+    expect(line.length).toBeLessThan(400);
+  });
+
   it("keeps nothing of a registration that is too long or names more than 5 addresses", async () => {
     const attempt = async (more: Record<string, unknown>) => {
       const res = await register(new Browser("198.18.9.1"), { redirect_uris: [CLAUDE_REDIRECT], client_name: "Claude", token_endpoint_auth_method: "none", ...more });

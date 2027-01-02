@@ -75,7 +75,8 @@ function oauth(origin: string): OAuthProvider<Cloudflare.Env> {
       // The library's own log line, and with a 5xx also the cause, which the library leaves out: a database that could
       // not count. The only 429 is the one above, and its Retry-After can be set only here.
       onError: ({ status, code, description, headers, internal }) => {
-        const line = `OAuth error response: ${status} ${code} - ${description}`;
+        // Some descriptions repeat what the visitor sent: no line breaks, no control codes of a terminal, and not without end.
+        const line = `OAuth error response: ${status} ${code} - ${description}`.replace(/\p{Cc}+/gu, " ").slice(0, 300);
         if (status >= 500) console.error(line, internal.detail);
         else console.warn(line);
         if (status === 429) return Response.json({ error: code, error_description: description }, { status, headers: { ...headers, "Retry-After": String(untilTomorrowS()) } });
