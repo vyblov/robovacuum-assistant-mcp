@@ -28,6 +28,7 @@ describe("MCP tools", () => {
     expect(data.robot.mode).toBe("vacuum and mop");
     expect(data.automation.note).toContain("The time of the scheduled wet clean");
     expect(data.login.logged_in).toBe(false);
+    expect(data.program_version).toBe(APP_VERSION);
   });
 
   it("tests never get a Xiaomi session from worker/.dev.vars or .env", () => {

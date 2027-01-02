@@ -17,6 +17,8 @@ What changed for somebody who runs the program. If an update needs a step by han
 - If the program's database does not answer in the middle of a start, the program goes on looking at the robot and sends no second command. Before, it reported an error as if nothing had been sent, and the automation sent the start again at the next check.
 - Two changes at the same moment are both saved: two settings of the automation, for example one in the panel and one through Claude, or two names of rooms. Before, one of them could get lost, although the answer said that it was saved.
 - The program looks at the robot once more just before it puts the mode and the other settings back after a clean. Before, a new clean in the same mode that began at that very moment could get the old mode. The moment in which this can still happen is shorter now ([limits](docs/limits.md)).
+- When a check of the automation does not work, the log says why, once per problem. Before, only the history in the panel had it. At home the log is the window of the program or `docker logs robovacuum-assistant`.
+- The running version stands at the bottom of the panel, and `vacuum_status` names it.
 
 ## 0.1.0
 

@@ -116,7 +116,7 @@ const NOW = Date.UTC(2026, 11, 31, 8, 0);
 
 function newState() {
   return {
-    ok: true, now: NOW, tz: "Europe/Kyiv", tzProblem: null, tzName: "Europe/Kyiv", place: "cloud", way: "cloud", relogin: false,
+    ok: true, version: "1.2.3", now: NOW, tz: "Europe/Kyiv", tzProblem: null, tzName: "Europe/Kyiv", place: "cloud", way: "cloud", relogin: false,
     model: { code: "m", name: "X20 Max", verified: true, modes: ["dry", "wet", "mop_only", "dry_then_wet"], passes: [1, 2], carpets: true },
     robot: DOCKED, problem: null, waiting: { start: false, restore: false },
     auto: { enabled: true, times: ["10:00"], days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], trigger: "missed", waitMinutes: 10, nextCheckMs: NOW + 10 * 60_000, confirmTimes: false },
@@ -905,6 +905,14 @@ test("signing out with unsaved changes asks first", async () => {
   await p.press("ask-yes");
   assert.equal(p.sent("/logout").length, 1);
   assert.equal(p.shown("app"), false);
+});
+
+test("the foot of the page names the running version, but not to somebody who is signed out", async () => {
+  const p = await open();
+  assert.equal(p.text("version"), " · 1.2.3");
+  await p.press("out");
+  assert.equal(p.shown("app"), false);
+  assert.equal(p.text("version"), "");
 });
 
 /** The browser's cookies: /logout deletes the session, and an answer to an old one brings it back. */

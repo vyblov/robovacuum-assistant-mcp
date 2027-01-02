@@ -83,6 +83,19 @@ function oauth(origin: string): OAuthProvider<Cloudflare.Env> {
   return provider;
 }
 
+/** What the last check said went wrong, or nothing. Kept only while this copy of the Worker lives: a new one says it again. */
+let lastProblem = "";
+
+/**
+ * Says in the log that a check did not work, once per problem: on Cloudflare such a run counts as a success. Not an error
+ * that is thrown, which would hide the words. The numbers in them do not count: "the next try is in about 7 min" is no news.
+ */
+function logProblem({ ok, error = "" }: TickReport): void {
+  const problem = ok ? "" : error.replace(/\d+/g, "0");
+  if (problem && problem !== lastProblem) console.error(`The check did not work: ${error}`);
+  lastProblem = problem;
+}
+
 /** One watchdog run with the real cloud client. */
 export function tick(env: Cloudflare.Env): Promise<TickReport> {
   const { client, seedError } = clientFromEnv(env);
@@ -114,6 +127,6 @@ export default {
     return oauth(url.origin).fetch(request, env, ctx);
   },
   async scheduled(_controller, env, _ctx) {
-    await tick(env);
+    logProblem(await tick(env));
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

@@ -4,7 +4,7 @@ What Claude and ChatGPT can call:
 
 | Tool | What it does |
 |---|---|
-| `vacuum_status` | model and its support level, robot state, battery, faults, automation settings, Xiaomi login state, latest events |
+| `vacuum_status` | version of the program, model and its support level, robot state, battery, faults, automation settings, Xiaomi login state, latest events |
 | `start_cleaning` | `mode`: `dry`, `wet`, `mop_only`, `dry_then_wet`. Optional, for this clean only: `rooms`, `suction`, `carpets: avoid`, `water` (not with `dry`), `passes` (1 to 3) |
 | `vacuum_command` | `stop`, `pause`, `resume`, `dock`, `locate`, `empty_dust`, `wash_mop`, `stop_wash`, `dry_mop`, `stop_dry`. Dock commands are sent only when the robot's state fits. After `stop`, `pause` and `dock` the answer says whether the robot was seen to obey (`obeyed`: yes, no, or not known) |
 | `vacuum_consumables` | what is left of each part, in percent and hours. A value the robot does not report is shown as unknown |
